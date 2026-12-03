@@ -3,6 +3,7 @@ package com.example.expensetracker.presentation.settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,7 +18,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material3.AlertDialog
@@ -35,36 +39,78 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.expensetracker.BuildConfig
+import com.example.expensetracker.data.security.LockState
+import com.example.expensetracker.data.security.RelockAfter
 import com.example.expensetracker.data.settings.ThemeMode
+import com.example.expensetracker.presentation.security.BiometricAvailability
+import com.example.expensetracker.presentation.security.Biometrics
+import com.example.expensetracker.presentation.security.PinFlow
+import com.example.expensetracker.presentation.security.findFragmentActivity
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onManageCategories: () -> Unit,
+    onPinFlow: (PinFlow) -> Unit,
+    resultMessage: String?,
+    onResultShown: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val theme by viewModel.themeMode.collectAsState()
     val stats by viewModel.stats.collectAsState()
     val pending by viewModel.pendingRestore.collectAsState()
+    val lock by viewModel.lockState.collectAsState()
     val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val activity = remember(context) { context.findFragmentActivity() }
+
+    // Re-check fingerprint support on every resume: the user may enroll one in system settings.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumes by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) resumes++ }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val biometric = remember(resumes) { Biometrics.availability(context) }
 
     LaunchedEffect(Unit) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(resultMessage) {
+        if (resultMessage != null) {
+            // Clearing the result changes this effect's key and cancels it, so the snackbar
+            // runs in the screen's scope instead.
+            scope.launch { snackbar.showSnackbar(resultMessage) }
+            onResultShown()
+        }
+    }
 
     val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         uri?.let(viewModel::exportCsv)
@@ -112,6 +158,28 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(16.dp))
                 }
+            }
+            item {
+                SecurityCard(
+                    lock = lock,
+                    biometric = biometric,
+                    onPinFlow = onPinFlow,
+                    onBiometricChange = { enable ->
+                        if (!enable) {
+                            viewModel.setBiometricEnabled(false)
+                        } else if (activity != null) {
+                            // Turn it on only after one successful scan, so it is known to work.
+                            Biometrics.prompt(
+                                activity = activity,
+                                title = "Barmaq izini təsdiqləyin",
+                                negativeText = "Ləğv et",
+                                onSuccess = { viewModel.setBiometricEnabled(true) },
+                                onError = { scope.launch { snackbar.showSnackbar(it) } }
+                            )
+                        }
+                    },
+                    onRelockChange = viewModel::setRelockAfter
+                )
             }
             item {
                 SettingsCard("Kateqoriyalar") {
@@ -184,6 +252,100 @@ fun SettingsScreen(
             dismissButton = { TextButton(onClick = viewModel::cancelRestore) { Text("Ləğv et") } }
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SecurityCard(
+    lock: LockState,
+    biometric: BiometricAvailability,
+    onPinFlow: (PinFlow) -> Unit,
+    onBiometricChange: (Boolean) -> Unit,
+    onRelockChange: (RelockAfter) -> Unit
+) {
+    SettingsCard("Təhlükəsizlik") {
+        SwitchRow(
+            icon = Icons.Filled.Lock,
+            title = "PIN kilidi",
+            subtitle = if (lock.enabled) "Aktivdir — tətbiq açılanda PIN soruşulur" else "Tətbiqi 4 rəqəmli PIN ilə qoruyun",
+            checked = lock.enabled,
+            enabled = true,
+            onCheckedChange = { onPinFlow(if (it) PinFlow.SET else PinFlow.DISABLE) }
+        )
+        if (lock.enabled) {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsRow(
+                icon = Icons.Filled.LockReset,
+                title = "PIN-i dəyiş",
+                subtitle = "Əvvəlcə hazırkı PIN təsdiqlənir",
+                onClick = { onPinFlow(PinFlow.CHANGE) }
+            )
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            val available = biometric == BiometricAvailability.AVAILABLE
+            SwitchRow(
+                icon = Icons.Filled.Fingerprint,
+                title = "Barmaq izi ilə aç",
+                subtitle = when (biometric) {
+                    BiometricAvailability.AVAILABLE -> "PIN yerinə barmaq izi (və ya üz) ilə açın"
+                    BiometricAvailability.NOT_ENROLLED -> "Əvvəlcə cihazın ayarlarında barmaq izi əlavə edin"
+                    BiometricAvailability.OLD_ANDROID -> "Android 9 və daha yeni versiya lazımdır"
+                    BiometricAvailability.UNSUPPORTED -> "Bu cihazda dəstəklənmir"
+                },
+                checked = lock.biometricEnabled && available,
+                enabled = available,
+                onCheckedChange = onBiometricChange
+            )
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+                "Tətbiqdən çıxdıqdan sonra kilidlənsin:",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
+            )
+            SingleChoiceSegmentedButtonRow(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                RelockAfter.values().forEachIndexed { index, option ->
+                    SegmentedButton(
+                        selected = lock.relockAfter == option,
+                        onClick = { onRelockChange(option) },
+                        shape = SegmentedButtonDefaults.itemShape(index, RelockAfter.values().size)
+                    ) { Text(option.title, maxLines = 1) }
+                }
+            }
+        }
+        Text(
+            "PIN unudulsa bərpa olunmur — ehtiyat nüsxəni vaxtaşırı yeniləyin.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    ListItem(
+        modifier = Modifier.toggleable(
+            value = checked,
+            enabled = enabled,
+            role = Role.Switch,
+            onValueChange = onCheckedChange
+        ),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+        leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        headlineContent = { Text(title) },
+        supportingContent = { Text(subtitle) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) }
+    )
 }
 
 @Composable

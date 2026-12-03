@@ -5,6 +5,9 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.expensetracker.data.backup.BackupSerializer
+import com.example.expensetracker.data.security.AppLock
+import com.example.expensetracker.data.security.LockState
+import com.example.expensetracker.data.security.RelockAfter
 import com.example.expensetracker.data.settings.SettingsRepository
 import com.example.expensetracker.data.settings.ThemeMode
 import com.example.expensetracker.domain.model.BackupSnapshot
@@ -31,8 +34,15 @@ data class DataStats(val transactions: Int = 0, val categories: Int = 0)
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val repository: FinanceRepository,
-    private val settings: SettingsRepository
+    private val settings: SettingsRepository,
+    private val appLock: AppLock
 ) : ViewModel() {
+
+    val lockState: StateFlow<LockState> = appLock.state
+
+    fun setBiometricEnabled(enabled: Boolean) = appLock.setBiometricEnabled(enabled)
+
+    fun setRelockAfter(value: RelockAfter) = appLock.setRelockAfter(value)
 
     val themeMode: StateFlow<ThemeMode> = settings.themeMode
 

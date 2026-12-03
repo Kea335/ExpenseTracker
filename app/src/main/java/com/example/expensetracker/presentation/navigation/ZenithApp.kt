@@ -15,6 +15,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -32,6 +33,7 @@ import com.example.expensetracker.presentation.categories.CategoriesScreen
 import com.example.expensetracker.presentation.editor.EditorScreen
 import com.example.expensetracker.presentation.home.HomeScreen
 import com.example.expensetracker.presentation.reports.ReportsScreen
+import com.example.expensetracker.presentation.security.PinSetupScreen
 import com.example.expensetracker.presentation.settings.SettingsScreen
 import com.example.expensetracker.presentation.transactions.TransactionsScreen
 
@@ -97,8 +99,26 @@ fun ZenithApp() {
             composable(Routes.REPORTS) {
                 ReportsScreen()
             }
-            composable(Routes.SETTINGS) {
-                SettingsScreen(onManageCategories = { navController.navigate(Routes.CATEGORIES) })
+            composable(Routes.SETTINGS) { entry ->
+                val pinResult by entry.savedStateHandle.getStateFlow<String?>(Routes.PIN_RESULT, null).collectAsState()
+                SettingsScreen(
+                    onManageCategories = { navController.navigate(Routes.CATEGORIES) },
+                    onPinFlow = { navController.navigate(Routes.pin(it)) },
+                    resultMessage = pinResult,
+                    onResultShown = { entry.savedStateHandle[Routes.PIN_RESULT] = null }
+                )
+            }
+            composable(
+                route = Routes.PIN,
+                arguments = listOf(navArgument("mode") { type = NavType.StringType })
+            ) {
+                PinSetupScreen(
+                    onBack = { navController.popBackStack() },
+                    onDone = { message ->
+                        navController.previousBackStackEntry?.savedStateHandle?.set(Routes.PIN_RESULT, message)
+                        navController.popBackStack()
+                    }
+                )
             }
             composable(Routes.CATEGORIES) {
                 CategoriesScreen(onBack = { navController.popBackStack() })
