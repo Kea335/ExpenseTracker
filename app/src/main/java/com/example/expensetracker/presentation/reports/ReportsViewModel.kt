@@ -2,92 +2,47 @@ package com.example.expensetracker.presentation.reports
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.expensetracker.data.local.dao.ExpenseWithCategory
-import com.example.expensetracker.domain.repository.ExpenseRepository
+import com.example.expensetracker.domain.analytics.ReportBuilder
+import com.example.expensetracker.domain.analytics.ReportData
+import com.example.expensetracker.domain.model.Period
+import com.example.expensetracker.domain.model.PeriodType
+import com.example.expensetracker.domain.repository.FinanceRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.*
-import java.util.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
+import java.time.LocalDate
+import java.time.ZoneId
 import javax.inject.Inject
 
 @HiltViewModel
 class ReportsViewModel @Inject constructor(
-    private val repository: ExpenseRepository
+    repository: FinanceRepository
 ) : ViewModel() {
 
-    private val _selectedPeriod = MutableStateFlow(0) // 0: Week, 1: Month, 2: Year
-    val selectedPeriod: StateFlow<Int> = _selectedPeriod.asStateFlow()
+    private val _period = MutableStateFlow(Period.of(PeriodType.MONTH, LocalDate.now()))
+    val period: StateFlow<Period> = _period.asStateFlow()
 
-    private val _selectedType = MutableStateFlow(0) // 0: Expense, 1: Income, 2: Both
-    val selectedType: StateFlow<Int> = _selectedType.asStateFlow()
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val filteredExpenses: StateFlow<List<ExpenseWithCategory>> = combine(_selectedPeriod, _selectedType) { period, type ->
-        period to type
+    /** Whole calendar periods (not "start until now"), so future-dated entries are included too. */
+    val report: StateFlow<ReportData?> = combine(repository.transactions, repository.categories, _period) { txs, categories, period ->
+        ReportBuilder.build(txs, categories, period, LocalDate.now(), ZoneId.systemDefault())
     }
-        .flatMapLatest { (period, type) ->
-            val (startTime, endTime) = getTimeRange(period)
-            repository.getExpensesBetweenDates(startTime, endTime)
-                .map { list ->
-                    if (type == 2) list else list.filter { it.isIncome == (type == 1) }
-                }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val totalIncome: StateFlow<Double> = _selectedPeriod
-        .flatMapLatest { period ->
-            val (startTime, endTime) = getTimeRange(period)
-            repository.getExpensesBetweenDates(startTime, endTime)
-                .map { list -> list.filter { it.isIncome && (!it.isTreasuryRelated || it.categoryName == "Xəzinə") }.sumOf { it.amount } }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val totalExpense: StateFlow<Double> = _selectedPeriod
-        .flatMapLatest { period ->
-            val (startTime, endTime) = getTimeRange(period)
-            repository.getExpensesBetweenDates(startTime, endTime)
-                .map { list -> list.filter { !it.isIncome && (!it.isTreasuryRelated || it.categoryName == "Xəzinə") }.sumOf { it.amount } }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
-
-    fun setPeriod(period: Int) {
-        _selectedPeriod.value = period
+    fun setType(type: PeriodType) {
+        val current = _period.value
+        val today = LocalDate.now()
+        val anchor = if (today in current) today else current.start
+        _period.value = Period.of(type, anchor)
     }
 
-    fun setType(type: Int) {
-        _selectedType.value = type
-    }
-
-    private fun getTimeRange(period: Int): Pair<Long, Long> {
-        val calendar = Calendar.getInstance()
-        val endTime = calendar.timeInMillis
-        
-        when (period) {
-            0 -> { // Week
-                calendar.set(Calendar.DAY_OF_WEEK, calendar.firstDayOfWeek)
-                calendar.set(Calendar.HOUR_OF_DAY, 0)
-                calendar.set(Calendar.MINUTE, 0)
-                calendar.set(Calendar.SECOND, 0)
-                calendar.set(Calendar.MILLISECOND, 0)
-            }
-            1 -> { // Month
-                calendar.set(Calendar.DAY_OF_MONTH, 1)
-                calendar.set(Calendar.HOUR_OF_DAY, 0)
-                calendar.set(Calendar.MINUTE, 0)
-                calendar.set(Calendar.SECOND, 0)
-                calendar.set(Calendar.MILLISECOND, 0)
-            }
-            2 -> { // Year
-                calendar.set(Calendar.DAY_OF_YEAR, 1)
-                calendar.set(Calendar.HOUR_OF_DAY, 0)
-                calendar.set(Calendar.MINUTE, 0)
-                calendar.set(Calendar.SECOND, 0)
-                calendar.set(Calendar.MILLISECOND, 0)
-            }
-        }
-        
-        return Pair(calendar.timeInMillis, endTime)
-    }
+    fun previous() { _period.value = _period.value.previous() }
+    fun next() { _period.value = _period.value.next() }
+    fun goToCurrent() { _period.value = Period.of(_period.value.type, LocalDate.now()) }
 }

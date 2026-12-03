@@ -7,6 +7,8 @@ import androidx.room.PrimaryKey
 data class CategoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val name: String,
-    val colorArgb: Int,
-    val iconId: Int
+    val colorSlot: Int,
+    val iconKey: String,
+    val monthlyBudgetMinor: Long? = null,
+    val isSystem: Boolean = false
 )

@@ -1,8 +1,8 @@
 package com.example.expensetracker.di
 
-import com.example.expensetracker.data.local.dao.ExpenseDao
-import com.example.expensetracker.data.repository.ExpenseRepositoryImpl
-import com.example.expensetracker.domain.repository.ExpenseRepository
+import com.example.expensetracker.data.local.dao.FinanceDao
+import com.example.expensetracker.data.repository.FinanceRepositoryImpl
+import com.example.expensetracker.domain.repository.FinanceRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -15,7 +15,5 @@ object RepositoryModule {
 
     @Provides
     @Singleton
-    fun provideExpenseRepository(dao: ExpenseDao): ExpenseRepository {
-        return ExpenseRepositoryImpl(dao)
-    }
+    fun provideFinanceRepository(dao: FinanceDao): FinanceRepository = FinanceRepositoryImpl(dao)
 }

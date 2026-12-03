@@ -1,236 +1,381 @@
 package com.example.expensetracker.presentation.reports
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material3.*
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.example.expensetracker.presentation.home.ExpenseItem
-import java.util.*
+import com.example.expensetracker.domain.analytics.InsightTone
+import com.example.expensetracker.domain.analytics.ReportData
+import com.example.expensetracker.domain.model.AzDates
+import com.example.expensetracker.domain.model.Money
+import com.example.expensetracker.domain.model.Period
+import com.example.expensetracker.domain.model.PeriodType
+import com.example.expensetracker.presentation.components.BudgetMeter
+import com.example.expensetracker.presentation.components.CategoryDonutCard
+import com.example.expensetracker.presentation.components.ChartCard
+import com.example.expensetracker.presentation.components.EmptyState
+import com.example.expensetracker.presentation.components.LegendEntry
+import com.example.expensetracker.presentation.components.StatTile
+import com.example.expensetracker.presentation.components.charts.BarSeries
+import com.example.expensetracker.presentation.components.charts.CalendarHeatmap
+import com.example.expensetracker.presentation.components.charts.GroupedBarChart
+import com.example.expensetracker.presentation.components.charts.LineChart
+import com.example.expensetracker.presentation.components.deltaOf
+import com.example.expensetracker.ui.theme.LocalChartColors
+import java.time.DayOfWeek
+import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReportsScreen(
-    onNavigateBack: () -> Unit,
-    onEditExpense: (Int) -> Unit,
-    viewModel: ReportsViewModel = hiltViewModel()
-) {
-    val expenses by viewModel.filteredExpenses.collectAsState()
-    val selectedTab by viewModel.selectedPeriod.collectAsState()
-    val selectedType by viewModel.selectedType.collectAsState()
-    val totalIncome by viewModel.totalIncome.collectAsState()
-    val totalExpense by viewModel.totalExpense.collectAsState()
-    val tabs = listOf("Həftə", "Ay", "İl")
-    val typeTabs = listOf("Xərclər", "Gəlirlər", "Hamısı")
+fun ReportsScreen(viewModel: ReportsViewModel = hiltViewModel()) {
+    val period by viewModel.period.collectAsState()
+    val report by viewModel.report.collectAsState()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Hesabatlar", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Geri", tint = MaterialTheme.colorScheme.onBackground)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
+                title = { Text("Hesabatlar", fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }
     ) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Period Tabs
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = MaterialTheme.colorScheme.background,
-                contentColor = MaterialTheme.colorScheme.primary,
-                divider = {}
-            ) {
-                tabs.forEachIndexed { index, title ->
-                    Tab(
-                        selected = selectedTab == index,
-                        onClick = { viewModel.setPeriod(index) },
-                        text = {
-                            Text(
-                                title,
-                                fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selectedTab == index) MaterialTheme.colorScheme.primary else Color.Gray
-                            )
-                        }
+            item(key = "period") {
+                PeriodSelector(
+                    period = period,
+                    canGoNext = report?.canGoNext ?: false,
+                    onType = viewModel::setType,
+                    onPrevious = viewModel::previous,
+                    onNext = viewModel::next,
+                    onCurrent = viewModel::goToCurrent
+                )
+            }
+            val data = report ?: return@LazyColumn
+            if (data.period != period) return@LazyColumn
+
+            item(key = "summary") { SummaryTiles(data) }
+
+            if (data.transactionCount == 0) {
+                item(key = "empty") {
+                    EmptyState(
+                        icon = Icons.Filled.Insights,
+                        title = "Bu dövrdə əməliyyat yoxdur",
+                        message = "Başqa dövrə keçin və ya yeni əməliyyat əlavə edin."
+                    )
+                }
+                return@LazyColumn
+            }
+
+            item(key = "insights") { InsightsCard(data) }
+
+            if (data.expenseCategories.isNotEmpty()) {
+                item(key = "donut") {
+                    CategoryDonutCard(
+                        title = "Xərclər kateqoriyalar üzrə",
+                        subtitle = data.period.label(),
+                        shares = data.expenseCategories,
+                        total = data.expense,
+                        totalLabel = "Cəmi xərc",
+                        showChange = true
                     )
                 }
             }
 
-            // Summary Card
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                shape = RoundedCornerShape(24.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    horizontalArrangement = Arrangement.SpaceAround,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Gəlir", color = Color.Gray, style = MaterialTheme.typography.labelMedium)
-                        Text(
-                            "₼ %.2f".format(totalIncome),
-                            color = Color(0xFF4CAF50),
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(40.dp)
-                            .background(Color.Gray.copy(alpha = 0.2f))
-                    )
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Xərc", color = Color.Gray, style = MaterialTheme.typography.labelMedium)
-                        Text(
-                            "₼ %.2f".format(totalExpense),
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleLarge
-                        )
+            item(key = "bars") { IncomeExpenseBars(data) }
+            item(key = "line") { BalanceLine(data) }
+
+            if (data.period.type == PeriodType.MONTH) {
+                item(key = "heatmap") { SpendingCalendar(data) }
+            }
+
+            if (data.expense > 0) {
+                item(key = "weekday") { WeekdayBars(data) }
+            }
+
+            if (data.budgets.isNotEmpty()) {
+                item(key = "budgets") {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text("Büdcə icrası", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            data.budgets.forEach { BudgetMeter(it) }
+                        }
                     }
                 }
             }
 
-            // Type Selector
-            TabRow(
-                selectedTabIndex = selectedType,
-                containerColor = MaterialTheme.colorScheme.background,
-                contentColor = MaterialTheme.colorScheme.primary,
-                divider = {},
-                indicator = { tabPositions ->
-                    if (selectedType < tabPositions.size) {
-                        TabRowDefaults.SecondaryIndicator(
-                            Modifier.tabIndicatorOffset(tabPositions[selectedType]),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            ) {
-                typeTabs.forEachIndexed { index, title ->
-                    Tab(
-                        selected = selectedType == index,
-                        onClick = { viewModel.setType(index) },
-                        text = {
-                            Text(
-                                title,
-                                fontWeight = if (selectedType == index) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selectedType == index) MaterialTheme.colorScheme.primary else Color.Gray
-                            )
-                        }
+            if (data.incomeCategories.isNotEmpty()) {
+                item(key = "incomeDonut") {
+                    CategoryDonutCard(
+                        title = "Gəlir mənbələri",
+                        subtitle = data.period.label(),
+                        shares = data.incomeCategories,
+                        total = data.income,
+                        totalLabel = "Cəmi gəlir",
+                        showChange = true
                     )
-                }
-            }
-
-            val totalAmount = expenses.sumOf { it.amount }
-            val categoriesAmounts = expenses.groupBy { Triple(it.categoryName, it.categoryColor, it.categoryId) }
-                .map { (info, list) -> Triple(info.first, info.second, list.sumOf { it.amount }) }
-                .sortedByDescending { it.third }
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp)
-            ) {
-                item {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    val title = when(selectedType) {
-                        0 -> "Ümumi Xərc"
-                        1 -> "Ümumi Gəlir"
-                        else -> "Ümumi Balans"
-                    }
-                    val amount = when(selectedType) {
-                        0 -> totalAmount
-                        1 -> totalAmount
-                        else -> totalIncome - totalExpense
-                    }
-                    Text(
-                        text = "%s: %.2f ₼".format(title, amount),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(24.dp))
-                }
-
-                items(categoriesAmounts) { (name, colorArgb, amount) ->
-                    val proportion = if (totalAmount > 0) (amount / totalAmount).toFloat() else 0f
-                    val animatedWidth by animateFloatAsState(
-                        targetValue = proportion,
-                        animationSpec = tween(durationMillis = 1000),
-                        label = "progress"
-                    )
-
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(text = name, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                            Text(text = "%.2f ₼".format(amount), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(12.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MaterialTheme.colorScheme.surface)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(if (animatedWidth < 0.05f && animatedWidth > 0f) 0.05f else animatedWidth)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(colorArgb))
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    Spacer(modifier = Modifier.height(32.dp))
-                    Text(
-                        text = "Bütün Əməliyyatlar",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-
-                items(expenses) { expense ->
-                    ExpenseItem(expense, onClick = { onEditExpense(expense.id) })
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PeriodSelector(
+    period: Period,
+    canGoNext: Boolean,
+    onType: (PeriodType) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onCurrent: () -> Unit
+) {
+    Column {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            PeriodType.values().forEachIndexed { index, type ->
+                SegmentedButton(
+                    selected = period.type == type,
+                    onClick = { onType(type) },
+                    shape = SegmentedButtonDefaults.itemShape(index, PeriodType.values().size)
+                ) { Text(type.title) }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onPrevious) {
+                Icon(Icons.Filled.ChevronLeft, contentDescription = "Əvvəlki dövr")
+            }
+            Text(
+                period.label(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onNext, enabled = canGoNext) {
+                Icon(Icons.Filled.ChevronRight, contentDescription = "Növbəti dövr")
+            }
+        }
+        if (LocalDate.now() !in period) {
+            TextButton(onClick = onCurrent, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("Cari dövrə qayıt")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryTiles(data: ReportData) {
+    val versus = "${data.comparisonPhrase} görə"
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatTile(
+                "Gəlir",
+                Money.format(data.income),
+                Modifier.weight(1f),
+                deltaOf(data.income, data.previousIncome, upIsGood = true, versus = versus)
+            )
+            StatTile(
+                "Xərc",
+                Money.format(data.expense),
+                Modifier.weight(1f),
+                deltaOf(data.expense, data.previousExpense, upIsGood = false, versus = versus)
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatTile("Qalıq", Money.format(data.net, withSign = true), Modifier.weight(1f))
+            StatTile("Gündəlik orta xərc", Money.format(data.averageDailyExpense), Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun InsightsCard(data: ReportData) {
+    val chart = LocalChartColors.current
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Nə baş verir?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            data.insights.forEach { insight ->
+                Row(verticalAlignment = Alignment.Top) {
+                    val (icon, tint, label) = when (insight.tone) {
+                        InsightTone.GOOD -> Triple(Icons.Filled.CheckCircle, chart.good, "Yaxşı")
+                        InsightTone.WARNING -> Triple(Icons.Filled.Warning, chart.warning, "Diqqət")
+                        InsightTone.INFO -> Triple(Icons.Filled.Lightbulb, chart.savings, "Məlumat")
+                    }
+                    Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(insight.text, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomeExpenseBars(data: ReportData) {
+    val chart = LocalChartColors.current
+    var selected by rememberSaveable(data.period) { mutableStateOf<Int?>(null) }
+    val bars = data.bars
+    val subtitle = when (data.period.type) {
+        PeriodType.WEEK -> "Günlər üzrə"
+        PeriodType.MONTH -> "Həftələr üzrə (ayın günləri)"
+        PeriodType.YEAR -> "Aylar üzrə"
+    }
+    ChartCard(
+        title = "Gəlir və xərc",
+        subtitle = subtitle,
+        description = "Gəlir və xərc sütun qrafiki. " + bars.joinToString("; ") {
+            "${it.detailLabel}: gəlir ${Money.format(it.income)}, xərc ${Money.format(it.expense)}"
+        },
+        legend = listOf(LegendEntry("Gəlir", chart.income), LegendEntry("Xərc", chart.expense)),
+        readout = selected?.let { bars.getOrNull(it) }?.let {
+            "${it.detailLabel}: gəlir ${Money.format(it.income)} · xərc ${Money.format(it.expense)}"
+        },
+        tableHeader = listOf("Dövr", "Gəlir", "Xərc"),
+        tableRows = bars.map { listOf(it.detailLabel, Money.format(it.income), Money.format(it.expense)) }
+    ) {
+        GroupedBarChart(
+            labels = bars.map { it.label },
+            values = bars.map { listOf(it.income, it.expense) },
+            series = listOf(BarSeries("Gəlir", chart.income), BarSeries("Xərc", chart.expense)),
+            selectedIndex = selected,
+            onSelect = { selected = it }
+        )
+    }
+}
+
+@Composable
+private fun BalanceLine(data: ReportData) {
+    val chart = LocalChartColors.current
+    var selected by rememberSaveable(data.period) { mutableStateOf<Int?>(null) }
+    val points = data.balancePoints
+    if (points.isEmpty()) return
+    val labels = points.map { AzDates.short(it.date) }
+    val first = points.first()
+    val last = points.last()
+    ChartCard(
+        title = "Balansın dinamikası",
+        subtitle = "Hər günün sonunda ümumi balans (cari hesab + xəzinə)",
+        description = "Balans xətti qrafiki: ${AzDates.short(first.date)} tarixində ${Money.format(first.balance)}, " +
+            "${AzDates.short(last.date)} tarixində ${Money.format(last.balance)}",
+        readout = (selected?.let { points.getOrNull(it) } ?: last).let {
+            "${AzDates.full(it.date)}: ${Money.format(it.balance)}"
+        },
+        tableHeader = listOf("Tarix", "Balans"),
+        tableRows = points.filterIndexed { i, _ -> points.size <= 31 || i % 7 == 0 || i == points.lastIndex }
+            .map { listOf(AzDates.full(it.date), Money.format(it.balance)) }
+    ) {
+        LineChart(
+            values = points.map { it.balance },
+            xLabels = labels,
+            color = chart.savings,
+            selectedIndex = selected,
+            onSelect = { selected = it }
+        )
+    }
+}
+
+@Composable
+private fun SpendingCalendar(data: ReportData) {
+    var selected by rememberSaveable(data.period) { mutableStateOf<LocalDate?>(null) }
+    val today = LocalDate.now()
+    val busiest = data.dailyExpense.maxByOrNull { it.value }
+    ChartCard(
+        title = "Gündəlik xərc təqvimi",
+        subtitle = busiest?.let { "Ən çox xərc: ${AzDates.short(it.key)} — ${Money.format(it.value)}" } ?: "Bu ay xərc yoxdur",
+        description = "Ayın günləri üzrə xərc təqvimi. Ən çox xərc " +
+            (busiest?.let { "${AzDates.full(it.key)} tarixində, ${Money.format(it.value)}" } ?: "yoxdur"),
+        readout = selected?.let { "${AzDates.full(it)}: ${Money.format(data.dailyExpense[it] ?: 0)}" },
+        tableHeader = listOf("Gün", "Xərc"),
+        tableRows = data.dailyExpense.entries.sortedBy { it.key }.map { listOf(AzDates.full(it.key), Money.format(it.value)) }
+    ) {
+        CalendarHeatmap(
+            month = data.period.start,
+            values = data.dailyExpense,
+            today = today,
+            selected = selected,
+            onSelect = { selected = it }
+        )
+    }
+}
+
+@Composable
+private fun WeekdayBars(data: ReportData) {
+    val chart = LocalChartColors.current
+    var selected by rememberSaveable(data.period) { mutableStateOf<Int?>(null) }
+    val days = DayOfWeek.values().toList()
+    val busiest = data.weekdayExpense.withIndex().maxByOrNull { it.value }
+    ChartCard(
+        title = "Həftənin günləri üzrə xərc",
+        subtitle = busiest?.takeIf { it.value > 0 }?.let { "Ən xərcli gün: ${AzDates.weekday(days[it.index])}" },
+        description = "Həftənin günləri üzrə xərc. " + days.mapIndexed { i, d ->
+            "${AzDates.weekday(d)}: ${Money.format(data.weekdayExpense[i])}"
+        }.joinToString("; "),
+        readout = selected?.let { "${AzDates.weekday(days[it])}: ${Money.format(data.weekdayExpense[it])}" },
+        tableHeader = listOf("Gün", "Xərc"),
+        tableRows = days.mapIndexed { i, d -> listOf(AzDates.weekday(d), Money.format(data.weekdayExpense[i])) }
+    ) {
+        GroupedBarChart(
+            labels = days.map { AzDates.weekdayShort(it) },
+            values = data.weekdayExpense.map { listOf(it) },
+            series = listOf(BarSeries("Xərc", chart.expense)),
+            selectedIndex = selected,
+            onSelect = { selected = it },
+            height = 160.dp
+        )
     }
 }

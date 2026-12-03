@@ -1,0 +1,224 @@
+package com.example.expensetracker.presentation.settings
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.TableView
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.expensetracker.BuildConfig
+import com.example.expensetracker.data.settings.ThemeMode
+import java.time.LocalDate
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    onManageCategories: () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel()
+) {
+    val theme by viewModel.themeMode.collectAsState()
+    val stats by viewModel.stats.collectAsState()
+    val pending by viewModel.pendingRestore.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
+
+    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        uri?.let(viewModel::exportCsv)
+    }
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(viewModel::backup)
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::readBackup)
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Ayarlar", fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                SettingsCard("Görünüş") {
+                    Text("Tema", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp))
+                    Spacer(Modifier.height(8.dp))
+                    SingleChoiceSegmentedButtonRow(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        ThemeMode.values().forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = theme == mode,
+                                onClick = { viewModel.setTheme(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.values().size)
+                            ) { Text(mode.title) }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+            item {
+                SettingsCard("Kateqoriyalar") {
+                    SettingsRow(
+                        icon = Icons.Filled.Category,
+                        title = "Kateqoriyalar və büdcələr",
+                        subtitle = "${stats.categories} kateqoriya · ad, rəng, ikon, aylıq limit",
+                        onClick = onManageCategories
+                    )
+                }
+            }
+            item {
+                val today = LocalDate.now()
+                SettingsCard("Məlumatlar") {
+                    Text(
+                        "Cəmi ${stats.transactions} əməliyyat. Məlumatlar yalnız bu cihazda saxlanılır — vaxtaşırı ehtiyat nüsxə yaradın.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    SettingsRow(
+                        icon = Icons.Filled.Backup,
+                        title = "Ehtiyat nüsxə yarat",
+                        subtitle = "Bütün məlumatları JSON faylına yaz",
+                        onClick = { backupLauncher.launch("zenith-ehtiyat-$today.json") }
+                    )
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Filled.Restore,
+                        title = "Ehtiyat nüsxədən bərpa et",
+                        subtitle = "Cari məlumatlar fayldakılarla əvəz olunacaq",
+                        onClick = { restoreLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+                    )
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Filled.TableView,
+                        title = "CSV-yə ixrac et",
+                        subtitle = "Excel və Google Sheets üçün cədvəl",
+                        onClick = { csvLauncher.launch("zenith-emeliyyatlar-$today.csv") }
+                    )
+                }
+            }
+            item {
+                SettingsCard("Haqqında") {
+                    SettingsRow(
+                        icon = Icons.Filled.Info,
+                        title = "Zenith ${BuildConfig.VERSION_NAME}",
+                        subtitle = "Şəxsi maliyyə: gəlir, xərc, xəzinə, büdcə və hesabatlar",
+                        onClick = null
+                    )
+                }
+            }
+        }
+    }
+
+    pending?.let { snapshot ->
+        AlertDialog(
+            onDismissRequest = viewModel::cancelRestore,
+            icon = { Icon(Icons.Filled.Restore, contentDescription = null) },
+            title = { Text("Məlumatlar əvəz olunsun?") },
+            text = {
+                Text(
+                    "Fayldan ${snapshot.transactions.size} əməliyyat və ${snapshot.categories.size} kateqoriya oxundu. " +
+                        "Bu cihazdakı ${stats.transactions} əməliyyat silinib onlarla əvəz olunacaq."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmRestore) { Text("Bərpa et", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = viewModel::cancelRestore) { Text("Ləğv et") } }
+        )
+    }
+}
+
+@Composable
+private fun SettingsCard(title: String, content: @Composable () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(Modifier.padding(top = 16.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onClick: (() -> Unit)?) {
+    val modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    ListItem(
+        modifier = modifier,
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+        leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        headlineContent = { Text(title) },
+        supportingContent = { Text(subtitle) },
+        trailingContent = if (onClick != null) {
+            { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
+        } else {
+            null
+        }
+    )
+}

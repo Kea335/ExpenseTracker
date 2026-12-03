@@ -1,613 +1,500 @@
 package com.example.expensetracker.presentation.home
 
-import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.TrendingDown
-import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.example.expensetracker.data.local.dao.ExpenseWithCategory
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import com.example.expensetracker.data.local.entity.CategoryEntity
-import com.example.expensetracker.presentation.components.ComparisonChart
-import com.example.expensetracker.presentation.components.AbstractChart
-import com.example.expensetracker.presentation.components.TimelineChart
-import kotlinx.coroutines.flow.map
-import com.example.expensetracker.ui.theme.ExpenseTrackerTheme
-import com.example.expensetracker.presentation.components.AnimatedPieChart
-import com.example.expensetracker.presentation.components.BarChart
-import androidx.compose.material.icons.filled.Delete
+import com.example.expensetracker.domain.analytics.CategoryShare
+import com.example.expensetracker.domain.analytics.FinanceMath
+import com.example.expensetracker.domain.analytics.HomeSummary
+import com.example.expensetracker.domain.analytics.foldTail
+import com.example.expensetracker.domain.model.Account
+import com.example.expensetracker.domain.model.AzDates
+import com.example.expensetracker.domain.model.Money
+import com.example.expensetracker.domain.model.Transaction
+import com.example.expensetracker.domain.model.TransactionType
+import com.example.expensetracker.presentation.components.BudgetMeter
+import com.example.expensetracker.presentation.components.CategoryDonutCard
+import com.example.expensetracker.presentation.components.ChartCard
+import com.example.expensetracker.presentation.components.EmptyState
+import com.example.expensetracker.presentation.components.LegendEntry
+import com.example.expensetracker.presentation.components.SectionHeader
+import com.example.expensetracker.presentation.components.StatTile
+import com.example.expensetracker.presentation.components.SwipeToDelete
+import com.example.expensetracker.presentation.components.TransactionRow
+import com.example.expensetracker.presentation.components.charts.BarSeries
+import com.example.expensetracker.presentation.components.charts.DonutChart
+import com.example.expensetracker.presentation.components.charts.DonutSlice
+import com.example.expensetracker.presentation.components.charts.GroupedBarChart
+import com.example.expensetracker.presentation.components.charts.Sparkline
+import com.example.expensetracker.presentation.components.deltaOf
+import com.example.expensetracker.ui.theme.LocalChartColors
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.*
+import java.time.LocalDate
 
-// Brand colors
-val AppBlack = Color(0xFF121212)
-val AppDeepGray = Color(0xFF1E1E1E)
-val AppPink = Color(0xFFFF2B6D)
-val AppWhite = Color(0xFFF5F5F5)
-
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    onNavigateToAddExpense: () -> Unit,
-    onEditExpense: (Int) -> Unit,
-    onNavigateToReports: () -> Unit,
-    isDarkTheme: Boolean,
-    onThemeToggle: () -> Unit,
+    onAddTransaction: () -> Unit,
+    onOpenTransaction: (Int) -> Unit,
+    onStartTransfer: (TransactionType, Account) -> Unit,
+    onSeeAllTransactions: () -> Unit,
+    onManageCategories: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
-    val expenses by viewModel.expenses.collectAsState()
-    val balance by viewModel.balance.collectAsState()
-    val totalIncome by viewModel.totalIncome.collectAsState()
-    val totalExpense by viewModel.totalExpense.collectAsState()
-    val expenseByCategory by viewModel.expenseByCategory.collectAsState()
-    val treasuryBalance by viewModel.treasury.collectAsState()
-    val allCategories by viewModel.categories.collectAsState()
-    
-    var showDeleteDialog by remember { mutableStateOf<ExpenseWithCategory?>(null) }
-    var showTreasuryDialog by remember { mutableStateOf<Boolean>(false) }
-    var treasuryAmount by remember { mutableStateOf("") }
-    var treasuryNote by remember { mutableStateOf("") }
-    var selectedCategoryId by remember { mutableStateOf<Int?>(null) }
-    var treasuryActionType by remember { mutableStateOf(0) } // 0: Add, 1: Withdraw, 2: Transfer to Income, 3: Pay for Expense
-    
+    val state by viewModel.state.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var showAdjust by rememberSaveable { mutableStateOf(false) }
+
+    fun deleteWithUndo(tx: Transaction) {
+        viewModel.delete(tx)
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar("Əməliyyat silindi", actionLabel = "Geri qaytar", duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) viewModel.restore(tx)
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            CenterAlignedTopAppBar(
-                title = { 
-                    Text("Xərc Master", fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground, letterSpacing = 2.sp)
-                },
-                navigationIcon = {
-                    IconButton(onClick = onThemeToggle) {
-                        Icon(
-                            if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = "Tema",
-                            tint = AppPink
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("Zenith", fontWeight = FontWeight.ExtraBold)
+                        val today = LocalDate.now()
+                        Text(
+                            "${today.dayOfMonth} ${AzDates.monthName(today)}, ${AzDates.weekday(today.dayOfWeek)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
-                actions = {
-                    IconButton(onClick = onNavigateToReports) {
-                        Icon(Icons.Default.Assessment, contentDescription = "Hesabatlar", tint = AppPink)
-                    }
-                },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         },
         floatingActionButton = {
-                FloatingActionButton(
-                    onClick = onNavigateToAddExpense,
-                    containerColor = AppPink,
-                    contentColor = Color.White,
-                    shape = RoundedCornerShape(16.dp),
-                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Əlavə Et")
-                }
+            ExtendedFloatingActionButton(
+                onClick = onAddTransaction,
+                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                text = { Text("Əməliyyat") },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item(key = "hero") {
+                BalanceHero(
+                    state = state,
+                    onAddToSavings = { onStartTransfer(TransactionType.TRANSFER, Account.MAIN) },
+                    onTakeFromSavings = { onStartTransfer(TransactionType.TRANSFER, Account.SAVINGS) },
+                    onPayFromSavings = { onStartTransfer(TransactionType.EXPENSE, Account.SAVINGS) },
+                    onAdjust = { showAdjust = true }
+                )
             }
-        ) { padding ->
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(bottom = 80.dp)
-            ) {
-                item {
-                    BalanceCard(balance, totalIncome, totalExpense)
-                }
 
-                item {
-                    TreasuryCard(
-                        balance = treasuryBalance,
-                        onAction = { type ->
-                            treasuryActionType = type
-                            showTreasuryDialog = true
-                        }
+            if (!state.loaded) return@LazyColumn
+
+            if (!state.hasTransactions) {
+                item(key = "empty") {
+                    EmptyState(
+                        icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                        title = "Xoş gəlmisiniz!",
+                        message = "İlk gəlirinizi və ya xərcinizi əlavə edin — balans, büdcələr və qrafiklər burada görünəcək."
                     )
                 }
+                return@LazyColumn
+            }
 
-                if (expenseByCategory.isNotEmpty()) {
-                    item {
-                        Spacer(modifier = Modifier.height(24.dp))
-                        SectionTitle("Statistika")
-                        
-                        val pagerState = rememberPagerState(pageCount = { 5 })
-                        HorizontalPager(
-                            state = pagerState,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 16.dp)
-                        ) { page ->
-                            ChartContainer(modifier = Modifier.fillMaxWidth().height(200.dp)) {
-                                when (page) {
-                                    0 -> {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("Kategoriya Üzrə", color = Color.Gray, style = MaterialTheme.typography.labelSmall)
-                                            Spacer(modifier = Modifier.height(16.dp))
-                                            AnimatedPieChart(
-                                                modifier = Modifier.size(120.dp),
-                                                data = expenseByCategory.map { Pair(Color(it.third), it.second) },
-                                                strokeWidth = 30f
-                                            )
-                                        }
-                                    }
-                                    1 -> {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("Top Xərclər", color = Color.Gray, style = MaterialTheme.typography.labelSmall)
-                                            Spacer(modifier = Modifier.height(16.dp))
-                                            BarChart(
-                                                modifier = Modifier.height(120.dp),
-                                                data = expenseByCategory.take(5)
-                                            )
-                                        }
-                                    }
-                                    2 -> {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("Zenith Dalgaları", color = Color.Gray, style = MaterialTheme.typography.labelSmall)
-                                            AbstractChart(
-                                                modifier = Modifier.size(150.dp),
-                                                data = expenseByCategory.map { Pair(Color(it.third), it.second) }
-                                            )
-                                        }
-                                    }
-                                    3 -> {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("Maliyyə Balansı (Zaman)", color = Color.Gray, style = MaterialTheme.typography.labelSmall)
-                                            TimelineChart(
-                                                expenses = expenses,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-                                    }
-                                    4 -> {
-                                        ComparisonChart(
-                                            income = totalIncome,
-                                            expense = totalExpense,
-                                            treasury = treasuryBalance,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 8.dp),
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            repeat(5) { iteration ->
-                                val color = if (pagerState.currentPage == iteration) AppPink else Color.Gray.copy(alpha = 0.3f)
-                                Box(
-                                    modifier = Modifier
-                                        .padding(2.dp)
-                                        .clip(CircleShape)
-                                        .background(color)
-                                        .size(8.dp)
-                                )
-                            }
-                        }
-                    }
+            item(key = "month") { MonthSummary(state) }
+
+            item(key = "budgets") {
+                BudgetsCard(state, onManageCategories)
+            }
+
+            item(key = "sixMonths") { SixMonthsCard(state) }
+
+            if (state.monthCategories.isNotEmpty()) {
+                item(key = "donut") { MonthCategoriesCard(state.monthCategories, state.monthExpense, state.monthLabel) }
+            }
+
+            item(key = "recentHeader") {
+                SectionHeader("Son əməliyyatlar", actionLabel = "Hamısı", onAction = onSeeAllTransactions)
+            }
+            items(state.recent, key = { it.id }) { tx ->
+                SwipeToDelete(onDelete = { deleteWithUndo(tx) }) {
+                    TransactionRow(tx, onClick = { onOpenTransaction(tx.id) }, showDate = true)
                 }
+            }
+        }
+    }
 
-                item {
-                    Spacer(modifier = Modifier.height(32.dp))
-                    SectionTitle("Son Əməliyyatlar")
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
+    if (showAdjust) {
+        AdjustBalanceDialog(
+            state = state,
+            onDismiss = { showAdjust = false },
+            onConfirm = { account, actual ->
+                viewModel.adjustBalance(account, actual)
+                showAdjust = false
+            }
+        )
+    }
+}
 
-                if (expenses.isEmpty()) {
-                    item {
-                        EmptyState()
-                    }
-                } else {
-                    items(expenses, key = { it.id }) { expense ->
-                        SwipeToDeleteExpense(
-                            expense = expense,
-                            onDelete = { showDeleteDialog = expense },
-                            onEdit = { onEditExpense(expense.id) }
+@Composable
+private fun BalanceHero(
+    state: HomeSummary,
+    onAddToSavings: () -> Unit,
+    onTakeFromSavings: () -> Unit,
+    onPayFromSavings: () -> Unit,
+    onAdjust: () -> Unit
+) {
+    val gradient = Brush.linearGradient(listOf(Color(0xFFFF2B6D), Color(0xFF9E0F43)))
+    val trend = state.balanceTrend.map { it.balance }
+    val change = if (trend.size >= 2) trend.last() - trend.first() else 0L
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(gradient)
+    ) {
+        Column(Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text("Ümumi balans", style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.85f))
+                    Text(
+                        Money.format(state.total),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                    if (state.hasTransactions) {
+                        Text(
+                            "${Money.format(change, withSign = true)} son 30 gündə",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.85f)
                         )
                     }
                 }
-            }
-
-            if (showTreasuryDialog) {
-                AlertDialog(
-                    onDismissRequest = { showTreasuryDialog = false },
-                    title = { 
-                        Text(when(treasuryActionType) {
-                            0 -> "Xəzinəyə Əlavə Et"
-                            1 -> "Xəzinədən Götür"
-                            2 -> "Xəzinədən Gəlirə Transfer"
-                            else -> "Xəzinə ilə Ödə"
-                        })
-                    },
-                    text = {
-                        Column {
-                            OutlinedTextField(
-                                value = treasuryAmount,
-                                onValueChange = { treasuryAmount = it },
-                                label = { Text("Məbləğ") },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                            if (treasuryActionType == 3) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = treasuryNote,
-                                    onValueChange = { treasuryNote = it },
-                                    label = { Text("Qeyd") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                // Category Selection
-                                Text("Kateqoriya seçin:", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
-                                Column {
-                                    allCategories.chunked(3).forEach { rowCategories ->
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            rowCategories.forEach { cat ->
-                                                FilterChip(
-                                                    selected = selectedCategoryId == cat.id,
-                                                    onClick = { selectedCategoryId = cat.id },
-                                                    label = { Text(cat.name, fontSize = 10.sp) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                val amt = treasuryAmount.toDoubleOrNull() ?: 0.0
-                                when(treasuryActionType) {
-                                    0 -> viewModel.addToTreasury(amt)
-                                    1 -> viewModel.withdrawFromTreasury(amt)
-                                    2 -> viewModel.transferTreasuryToIncome(amt)
-                                    3 -> selectedCategoryId?.let { viewModel.payFromTreasury(amt, it, treasuryNote) }
-                                }
-                                showTreasuryDialog = false
-                                treasuryAmount = ""
-                                treasuryNote = ""
-                                selectedCategoryId = null
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = AppPink)
-                        ) {
-                            Text("Təsdiqlə")
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showTreasuryDialog = false }) {
-                            Text("Ləğv et")
-                        }
-                    }
-                )
-            }
-
-            if (showDeleteDialog != null) {
-                AlertDialog(
-                    onDismissRequest = { showDeleteDialog = null },
-                    title = { Text("Təsdiqlə") },
-                    text = { Text("Bu əməliyyatı silmək istədiyinizə əminsiniz?") },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                showDeleteDialog?.let { viewModel.deleteExpense(it) }
-                                showDeleteDialog = null
-                            }
-                        ) {
-                            Text("Sil", color = AppPink)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showDeleteDialog = null }) {
-                            Text("Ləğv et")
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    textContentColor = Color.Gray
-                )
-            }
-        }
-    }
-
-@Composable
-fun BalanceCard(balance: Double, income: Double, expense: Double) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 12.dp),
-        shape = RoundedCornerShape(32.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "Cari Balans",
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.Gray
-            )
-            Text(
-                text = "₼ %.2f".format(balance),
-                style = MaterialTheme.typography.displayMedium,
-                fontWeight = FontWeight.Black,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            
-            Spacer(modifier = Modifier.height(24.dp))
-            
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                FinancialInfoItem("Gəlir", income, Icons.AutoMirrored.Filled.TrendingUp, Color(0xFF4CAF50))
-                VerticalDivider(modifier = Modifier.height(40.dp), color = Color.Gray.copy(alpha = 0.3f))
-                FinancialInfoItem("Xərc", expense, Icons.AutoMirrored.Filled.TrendingDown, AppPink)
-            }
-        }
-    }
-}
-
-@Composable
-fun FinancialInfoItem(label: String, amount: Double, icon: ImageVector, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(color.copy(alpha = 0.1f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-            Text("₼ %.2f".format(amount), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-        }
-    }
-}
-
-@Composable
-fun SectionTitle(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onBackground,
-        letterSpacing = 0.5.sp
-    )
-}
-
-@Composable
-fun ChartContainer(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        content()
-    }
-}
-
-@Composable
-fun TreasuryCard(balance: Double, onAction: (Int) -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = AppPink.copy(alpha = 0.05f)),
-        border = androidx.compose.foundation.BorderStroke(1.dp, AppPink.copy(alpha = 0.2f))
-    ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text("Xəzinə", style = MaterialTheme.typography.labelMedium, color = AppPink)
-                    Text(
-                        "₼ %.2f".format(balance),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                if (state.hasTransactions) {
+                    Sparkline(
+                        values = trend,
+                        color = Color.White,
+                        ringColor = Color(0xFFC4155A),
+                        modifier = Modifier
+                            .width(110.dp)
+                            .height(52.dp)
                     )
                 }
-                IconButton(
-                    onClick = { onAction(0) },
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(AppPink)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Əlavə et", tint = Color.White)
-                }
             }
-            
-            Spacer(modifier = Modifier.height(12.dp))
-            
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ActionChip("Götür", Icons.AutoMirrored.Filled.TrendingUp) { onAction(1) }
-                ActionChip("Gəlirə", Icons.Default.Assessment) { onAction(2) }
-                ActionChip("Xərcə", Icons.AutoMirrored.Filled.TrendingDown) { onAction(3) }
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AccountTile("Cari hesab", state.mainBalance, Modifier.weight(1f))
+                AccountTile("Xəzinə", state.savingsBalance, Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                HeroAction(Icons.Filled.ArrowDownward, "Xəzinəyə qoy", Modifier.weight(1f), onAddToSavings)
+                HeroAction(Icons.Filled.ArrowUpward, "Xəzinədən götür", Modifier.weight(1f), onTakeFromSavings)
+                HeroAction(Icons.Filled.Payments, "Xəzinədən ödə", Modifier.weight(1f), onPayFromSavings)
+                HeroAction(Icons.Filled.Tune, "Balansı düzəlt", Modifier.weight(1f), onAdjust)
             }
         }
     }
 }
 
 @Composable
-fun ActionChip(label: String, icon: ImageVector, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.LightGray.copy(alpha = 0.5f)),
-        modifier = Modifier.height(32.dp)
+private fun AccountTile(label: String, amount: Long, modifier: Modifier) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.14f))
+            .padding(12.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (label == "Xəzinə") {
+                Icon(Icons.Filled.Savings, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
+        }
+        Text(
+            Money.format(amount),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun HeroAction(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.2f)),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp), tint = AppPink)
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            maxLines = 2
+        )
+    }
+}
+
+@Composable
+private fun MonthSummary(state: HomeSummary) {
+    Column {
+        SectionHeader("Bu ay · ${state.monthLabel}")
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatTile(
+                label = "Gəlir",
+                value = Money.format(state.monthIncome),
+                delta = deltaOf(state.monthIncome, state.previousMonthIncome, upIsGood = true, versus = "${state.comparisonPhrase} görə"),
+                modifier = Modifier.weight(1f)
+            )
+            StatTile(
+                label = "Xərc",
+                value = Money.format(state.monthExpense),
+                delta = deltaOf(state.monthExpense, state.previousMonthExpense, upIsGood = false, versus = "${state.comparisonPhrase} görə"),
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        val net = state.monthIncome - state.monthExpense
+        val rate = if (state.monthIncome > 0) " · qənaət dərəcəsi ${FinanceMath.percent(net.toDouble() / state.monthIncome)}" else ""
+        StatTile(
+            label = "Ayın qalığı (gəlir − xərc)",
+            value = Money.format(net, withSign = true) + rate,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun BudgetsCard(state: HomeSummary, onManageCategories: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Aylıq büdcələr", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onManageCategories) { Text(if (state.budgets.isEmpty()) "Təyin et" else "İdarə et") }
+            }
+            if (state.budgets.isEmpty()) {
+                Text(
+                    "Kateqoriyalara aylıq limit qoyun — limitə yaxınlaşanda və aşanda burada xəbərdarlıq görəcəksiniz.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    state.budgets.take(4).forEach { BudgetMeter(it) }
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun SixMonthsCard(state: HomeSummary) {
+    val chart = LocalChartColors.current
+    var selected by rememberSaveable { mutableStateOf<Int?>(null) }
+    val bars = state.lastSixMonths
+    val readout = selected?.let { bars.getOrNull(it) }?.let {
+        "${it.detailLabel}: gəlir ${Money.format(it.income)} · xərc ${Money.format(it.expense)}"
+    }
+    ChartCard(
+        title = "Son 6 ay: gəlir və xərc",
+        subtitle = "Köçürmələr və düzəlişlər daxil deyil",
+        description = "Son altı ayın gəlir və xərc sütun qrafiki. " + bars.joinToString("; ") {
+            "${it.detailLabel}: gəlir ${Money.format(it.income)}, xərc ${Money.format(it.expense)}"
+        },
+        legend = listOf(LegendEntry("Gəlir", chart.income), LegendEntry("Xərc", chart.expense)),
+        readout = readout,
+        tableHeader = listOf("Ay", "Gəlir", "Xərc", "Qalıq"),
+        tableRows = bars.map {
+            listOf(it.detailLabel, Money.format(it.income), Money.format(it.expense), Money.format(it.income - it.expense, withSign = true))
+        }
+    ) {
+        GroupedBarChart(
+            labels = bars.map { it.label },
+            values = bars.map { listOf(it.income, it.expense) },
+            series = listOf(BarSeries("Gəlir", chart.income), BarSeries("Xərc", chart.expense)),
+            selectedIndex = selected,
+            onSelect = { selected = it }
+        )
+    }
+}
+
+@Composable
+private fun MonthCategoriesCard(shares: List<CategoryShare>, total: Long, monthLabel: String) {
+    CategoryDonutCard(
+        title = "Bu ayın xərcləri",
+        subtitle = "$monthLabel · kateqoriyalar üzrə",
+        shares = shares,
+        total = total,
+        totalLabel = "Cəmi xərc"
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SwipeToDeleteExpense(
-    expense: ExpenseWithCategory,
-    onDelete: () -> Unit,
-    onEdit: () -> Unit
+private fun AdjustBalanceDialog(
+    state: HomeSummary,
+    onDismiss: () -> Unit,
+    onConfirm: (Account, Long) -> Unit
 ) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = {
-            if (it == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-                false // Important: keep it false so it snaps back after we trigger the delete dialog
-            } else false
-        }
-    )
+    var account by rememberSaveable { mutableStateOf(Account.MAIN) }
+    var text by rememberSaveable { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val current = if (account == Account.MAIN) state.mainBalance else state.savingsBalance
 
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = false,
-        backgroundContent = {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(vertical = 6.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(AppPink.copy(alpha = 0.8f))
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color.White)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Balansı düzəlt") },
+        text = {
+            Column {
+                Text(
+                    "Hesabdakı real məbləği yazın. Fərq “balans düzəlişi” kimi qeyd olunacaq və gəlir/xərc statistikasına düşməyəcək.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    Account.values().forEachIndexed { index, item ->
+                        SegmentedButton(
+                            selected = account == item,
+                            onClick = { account = item; error = null },
+                            shape = SegmentedButtonDefaults.itemShape(index, Account.values().size)
+                        ) { Text(item.title) }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Tətbiqdəki balans: ${Money.format(current)}", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it; error = null },
+                    label = { Text("Faktiki balans") },
+                    suffix = { Text(Money.CURRENCY) },
+                    isError = error != null,
+                    supportingText = { error?.let { Text(it) } },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
-        content = {
-            ExpenseItem(expense, onClick = onEdit)
-        }
-    )
-}
-
-@Composable
-fun ExpenseItem(expense: ExpenseWithCategory, onClick: () -> Unit) {
-    val formatter = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
-    val dateString = formatter.format(Date(expense.timestamp))
-    
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp)
-            .clickable { onClick() },
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        if (expense.isTreasuryRelated) AppPink.copy(alpha = 0.1f)
-                        else Color(expense.categoryColor).copy(alpha = 0.15f)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (expense.isTreasuryRelated) {
-                    Icon(
-                        if (expense.isIncome) Icons.Default.Assessment else Icons.AutoMirrored.Filled.TrendingDown,
-                        contentDescription = null,
-                        tint = AppPink,
-                        modifier = Modifier.size(24.dp)
-                    )
-                } else {
-                    Text(
-                        text = expense.categoryName.take(1),
-                        color = Color(expense.categoryColor),
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium
-                    )
+        confirmButton = {
+            Button(onClick = {
+                val trimmed = text.trim()
+                val negative = trimmed.startsWith("-") || trimmed.startsWith("−")
+                if (negative && account == Account.SAVINGS) {
+                    error = "Xəzinə balansı mənfi ola bilməz"
+                    return@Button
                 }
-            }
-            Spacer(modifier = Modifier.width(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (expense.isTreasuryRelated) {
-                        if (expense.isIncome) "Xəzinədən Gəlirə" else "Xəzinədən Xərc"
-                    } else expense.categoryName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = if (expense.note.isNotBlank()) expense.note else dateString,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray,
-                    maxLines = 1,
-                )
-            }
-            Text(
-                text = "${if (expense.isIncome) "+" else "-"}%.2f ₼".format(expense.amount),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Bold,
-                color = if (expense.isIncome) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-}
-
-@Composable
-fun EmptyState() {
-    Box(modifier = Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
-        Text("Hələ ki, heç bir əməliyyat yoxdur.", color = Color.Gray)
-    }
+                val body = if (negative) trimmed.drop(1) else trimmed
+                val isZero = body.replace(',', '.').toDoubleOrNull() == 0.0
+                when (val parsed = Money.parse(body)) {
+                    is Money.ParseResult.Ok -> onConfirm(account, if (negative) -parsed.minor else parsed.minor)
+                    is Money.ParseResult.Error -> if (isZero) onConfirm(account, 0) else error = parsed.message
+                }
+            }) { Text("Yadda saxla") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Ləğv et") } }
+    )
 }
