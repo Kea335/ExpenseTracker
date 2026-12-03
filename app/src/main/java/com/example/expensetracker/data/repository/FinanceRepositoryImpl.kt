@@ -117,6 +117,14 @@ class FinanceRepositoryImpl(private val dao: FinanceDao) : FinanceRepository {
         }
         dao.replaceAll(categories, transactions)
     }
+
+    override suspend fun resetAll() {
+        val defaults = DefaultCategories.all.mapIndexed { index, seed ->
+            CategoryEntity(index + 1, seed.name, seed.colorSlot, seed.iconKey, null, seed.isSystem)
+        }
+        // One database transaction: either everything is reset or nothing is.
+        dao.replaceAll(defaults, emptyList())
+    }
 }
 
 private fun CategoryEntity.toDomain() = Category(

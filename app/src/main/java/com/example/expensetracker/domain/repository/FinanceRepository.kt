@@ -23,4 +23,7 @@ interface FinanceRepository {
 
     suspend fun exportSnapshot(): BackupSnapshot
     suspend fun importSnapshot(snapshot: BackupSnapshot)
+
+    /** Deletes every transaction and puts the default categories back (budgets removed). */
+    suspend fun resetAll()
 }

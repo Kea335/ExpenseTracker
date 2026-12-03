@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.expensetracker.data.backup.BackupSerializer
 import com.example.expensetracker.data.security.AppLock
 import com.example.expensetracker.data.security.LockState
+import com.example.expensetracker.data.security.PinCheck
 import com.example.expensetracker.data.security.RelockAfter
 import com.example.expensetracker.data.settings.SettingsRepository
 import com.example.expensetracker.data.settings.ThemeMode
@@ -29,6 +30,13 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class DataStats(val transactions: Int = 0, val categories: Int = 0)
+
+/** The "reset everything" dialog. [pinRequired] when the app lock is on. */
+data class ResetDialogState(
+    val pinRequired: Boolean,
+    val busy: Boolean = false,
+    val error: String? = null
+)
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -110,6 +118,50 @@ class SettingsViewModel @Inject constructor(
 
     fun cancelRestore() {
         _pendingRestore.value = null
+    }
+
+    // ---------- Reset everything ----------
+
+    private val _reset = MutableStateFlow<ResetDialogState?>(null)
+    val reset: StateFlow<ResetDialogState?> = _reset.asStateFlow()
+
+    fun openReset() {
+        _reset.value = ResetDialogState(pinRequired = appLock.state.value.enabled)
+    }
+
+    fun dismissReset() {
+        if (_reset.value?.busy != true) _reset.value = null
+    }
+
+    fun confirmReset(pin: String, alsoSettings: Boolean) {
+        val dialog = _reset.value ?: return
+        if (dialog.busy) return
+        _reset.value = dialog.copy(busy = true, error = null)
+        viewModelScope.launch {
+            if (dialog.pinRequired) {
+                // Same counter as the lock screen, so this cannot be used to guess the PIN.
+                val error = when (val check = appLock.checkPin(pin)) {
+                    PinCheck.Correct -> null
+                    is PinCheck.Wrong -> "Yanlış PIN. ${check.attemptsLeft} cəhd qalıb"
+                    is PinCheck.LockedOut -> "Çox səhv cəhd. Bir az sonra yenidən yoxlayın"
+                }
+                if (error != null) {
+                    _reset.value = dialog.copy(busy = false, error = error)
+                    return@launch
+                }
+            }
+            runCatching { repository.resetAll() }
+                .onSuccess {
+                    if (alsoSettings) {
+                        settings.setThemeMode(ThemeMode.SYSTEM)
+                        appLock.disable()
+                        appLock.setRelockAfter(RelockAfter.ONE_MINUTE)
+                    }
+                    _reset.value = null
+                    _messages.send(if (alsoSettings) "Tətbiq tam sıfırlandı" else "Bütün məlumatlar silindi")
+                }
+                .onFailure { _reset.value = dialog.copy(busy = false, error = "Sıfırlamaq alınmadı: ${it.message}") }
+        }
     }
 
     private suspend fun write(uri: Uri, text: String) = withContext(Dispatchers.IO) {

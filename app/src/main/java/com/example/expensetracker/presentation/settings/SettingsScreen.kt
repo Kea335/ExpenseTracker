@@ -7,17 +7,24 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -25,14 +32,18 @@ import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -51,6 +62,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -59,12 +74,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.expensetracker.BuildConfig
 import com.example.expensetracker.data.security.LockState
+import com.example.expensetracker.data.security.PinRules
 import com.example.expensetracker.data.security.RelockAfter
 import com.example.expensetracker.data.settings.ThemeMode
 import com.example.expensetracker.presentation.security.BiometricAvailability
@@ -87,6 +105,7 @@ fun SettingsScreen(
     val stats by viewModel.stats.collectAsState()
     val pending by viewModel.pendingRestore.collectAsState()
     val lock by viewModel.lockState.collectAsState()
+    val reset by viewModel.reset.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -220,6 +239,14 @@ fun SettingsScreen(
                         subtitle = "Excel və Google Sheets üçün cədvəl",
                         onClick = { csvLauncher.launch("zenith-emeliyyatlar-$today.csv") }
                     )
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Filled.DeleteForever,
+                        title = "Hamısını sıfırla",
+                        subtitle = "Bütün əməliyyatları sil, kateqoriyaları ilkin vəziyyətə qaytar",
+                        onClick = viewModel::openReset,
+                        danger = true
+                    )
                 }
             }
             item {
@@ -233,6 +260,16 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    reset?.let { state ->
+        ResetDialog(
+            state = state,
+            transactionCount = stats.transactions,
+            onBackup = { backupLauncher.launch("zenith-ehtiyat-${LocalDate.now()}.json") },
+            onConfirm = viewModel::confirmReset,
+            onDismiss = viewModel::dismissReset
+        )
     }
 
     pending?.let { snapshot ->
@@ -348,6 +385,100 @@ private fun SwitchRow(
     )
 }
 
+/**
+ * Two safeguards before wiping: an explicit "I understand" tick, and the PIN when the app
+ * lock is on. A backup can be made from inside the dialog.
+ */
+@Composable
+private fun ResetDialog(
+    state: ResetDialogState,
+    transactionCount: Int,
+    onBackup: () -> Unit,
+    onConfirm: (pin: String, alsoSettings: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var understood by rememberSaveable { mutableStateOf(false) }
+    var alsoSettings by rememberSaveable { mutableStateOf(false) }
+    var pin by rememberSaveable { mutableStateOf("") }
+    val canConfirm = understood && !state.busy && (!state.pinRequired || PinRules.isWellFormed(pin))
+    // A rejected PIN is cleared so the next attempt starts from an empty field.
+    LaunchedEffect(state.error) { if (state.error != null) pin = "" }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+        title = { Text("Hər şey sıfırlansın?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "$transactionCount əməliyyat silinəcək, kateqoriyalar və büdcələr ilkin vəziyyətə qayıdacaq. " +
+                        "Bunu geri qaytarmaq olmaz."
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onBackup, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Əvvəlcə ehtiyat nüsxə yarat")
+                }
+                Spacer(Modifier.height(4.dp))
+                CheckRow(
+                    checked = alsoSettings,
+                    onChange = { alsoSettings = it },
+                    text = "Ayarları da sıfırla (tema, PIN kilidi)",
+                    enabled = !state.busy
+                )
+                CheckRow(
+                    checked = understood,
+                    onChange = { understood = it },
+                    text = "Başa düşürəm, silinən məlumatlar geri qaytarılmayacaq",
+                    enabled = !state.busy
+                )
+                if (state.pinRequired) {
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = { text -> pin = text.filter { it in '0'..'9' }.take(PinRules.LENGTH) },
+                        label = { Text("Təsdiq üçün PIN kod") },
+                        singleLine = true,
+                        enabled = !state.busy,
+                        isError = state.error != null,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (state.error != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(state.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(pin, alsoSettings) },
+                enabled = canConfirm,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+            ) { Text(if (state.busy) "Silinir…" else "Sıfırla") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !state.busy) { Text("Ləğv et") } }
+    )
+}
+
+@Composable
+private fun CheckRow(checked: Boolean, onChange: (Boolean) -> Unit, text: String, enabled: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        Spacer(Modifier.width(12.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 @Composable
 private fun SettingsCard(title: String, content: @Composable () -> Unit) {
     Card(
@@ -369,13 +500,20 @@ private fun SettingsCard(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onClick: (() -> Unit)?) {
+private fun SettingsRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: (() -> Unit)?,
+    danger: Boolean = false
+) {
     val modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    val accent = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     ListItem(
         modifier = modifier,
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-        leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        headlineContent = { Text(title) },
+        leadingContent = { Icon(icon, contentDescription = null, tint = accent) },
+        headlineContent = { Text(title, color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified) },
         supportingContent = { Text(subtitle) },
         trailingContent = if (onClick != null) {
             { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
