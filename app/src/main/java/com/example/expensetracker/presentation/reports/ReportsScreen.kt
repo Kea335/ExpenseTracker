@@ -11,18 +11,25 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.DisplayMode
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,13 +73,16 @@ import com.example.expensetracker.presentation.components.charts.LineChart
 import com.example.expensetracker.presentation.components.deltaOf
 import com.example.expensetracker.ui.theme.LocalChartColors
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReportsScreen(viewModel: ReportsViewModel = hiltViewModel()) {
     val period by viewModel.period.collectAsState()
     val report by viewModel.report.collectAsState()
+    var showRangePicker by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -94,6 +105,8 @@ fun ReportsScreen(viewModel: ReportsViewModel = hiltViewModel()) {
                     period = period,
                     canGoNext = report?.canGoNext ?: false,
                     onType = viewModel::setType,
+                    onPickRange = { showRangePicker = true },
+                    onLastDays = viewModel::setLastDays,
                     onPrevious = viewModel::previous,
                     onNext = viewModel::next,
                     onCurrent = viewModel::goToCurrent
@@ -125,7 +138,7 @@ fun ReportsScreen(viewModel: ReportsViewModel = hiltViewModel()) {
                         shares = data.expenseCategories,
                         total = data.expense,
                         totalLabel = "Cəmi xərc",
-                        showChange = true
+                        showChange = data.hasComparison
                     )
                 }
             }
@@ -163,13 +176,26 @@ fun ReportsScreen(viewModel: ReportsViewModel = hiltViewModel()) {
                         shares = data.incomeCategories,
                         total = data.income,
                         totalLabel = "Cəmi gəlir",
-                        showChange = true
+                        showChange = data.hasComparison
                     )
                 }
             }
         }
     }
+
+    if (showRangePicker) {
+        RangePickerDialog(
+            initial = period,
+            onDismiss = { showRangePicker = false },
+            onConfirm = { first, last ->
+                viewModel.setRange(first, last)
+                showRangePicker = false
+            }
+        )
+    }
 }
+
+private val lastDaysPresets = listOf(7, 30, 90)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -177,18 +203,23 @@ private fun PeriodSelector(
     period: Period,
     canGoNext: Boolean,
     onType: (PeriodType) -> Unit,
+    onPickRange: () -> Unit,
+    onLastDays: (Int) -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onCurrent: () -> Unit
 ) {
+    val today = LocalDate.now()
+    val custom = period.type == PeriodType.CUSTOM
     Column {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             PeriodType.values().forEachIndexed { index, type ->
                 SegmentedButton(
                     selected = period.type == type,
-                    onClick = { onType(type) },
+                    // "Aralıq" always opens the calendar, also to change a range already shown.
+                    onClick = { if (type == PeriodType.CUSTOM) onPickRange() else onType(type) },
                     shape = SegmentedButtonDefaults.itemShape(index, PeriodType.values().size)
-                ) { Text(type.title) }
+                ) { Text(type.title, maxLines = 1) }
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -196,24 +227,122 @@ private fun PeriodSelector(
             IconButton(onClick = onPrevious) {
                 Icon(Icons.Filled.ChevronLeft, contentDescription = "Əvvəlki dövr")
             }
-            Text(
-                period.label(),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f)
-            )
+            if (custom) {
+                TextButton(onClick = onPickRange, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "${period.label()} · ${period.dayCount} gün",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else {
+                Text(
+                    period.label(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+            }
             IconButton(onClick = onNext, enabled = canGoNext) {
                 Icon(Icons.Filled.ChevronRight, contentDescription = "Növbəti dövr")
             }
         }
-        if (LocalDate.now() !in period) {
+        if (custom) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            ) {
+                lastDaysPresets.forEach { days ->
+                    FilterChip(
+                        selected = period == Period.lastDays(days, today),
+                        onClick = { onLastDays(days) },
+                        label = { Text("Son $days gün") }
+                    )
+                }
+            }
+        }
+        if (today !in period) {
             TextButton(onClick = onCurrent, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                Text("Cari dövrə qayıt")
+                Text(
+                    when {
+                        !custom -> "Cari dövrə qayıt"
+                        period.dayCount == 1 -> "Bu günə qayıt"
+                        else -> "Son ${period.dayCount} günə qayıt"
+                    }
+                )
             }
         }
     }
 }
+
+/**
+ * Calendar for picking a report range; tapping one day and confirming gives a one-day range.
+ * The Material picker works in UTC days, so dates are converted through UTC both ways.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RangePickerDialog(
+    initial: Period,
+    onDismiss: () -> Unit,
+    onConfirm: (LocalDate, LocalDate) -> Unit
+) {
+    val today = LocalDate.now()
+    val initialEnd = if (today in initial) today else initial.endInclusive
+    val state = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = initial.start.utcMillis(),
+        initialSelectedEndDateMillis = initialEnd.utcMillis(),
+        initialDisplayMode = DisplayMode.Picker
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val start = state.selectedStartDateMillis ?: return@TextButton
+                    val end = state.selectedEndDateMillis ?: start
+                    onConfirm(utcDate(start), utcDate(end))
+                },
+                enabled = state.selectedStartDateMillis != null
+            ) { Text("Seç") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Ləğv et") } }
+    ) {
+        DateRangePicker(
+            state = state,
+            modifier = Modifier.weight(1f),
+            title = {
+                Text(
+                    "Hesabat üçün tarix aralığı",
+                    modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp)
+                )
+            },
+            // In Azerbaijani like every other date in the app, whatever the device language.
+            headline = {
+                val start = state.selectedStartDateMillis?.let(::utcDate)
+                val end = state.selectedEndDateMillis?.let(::utcDate)
+                Text(
+                    when {
+                        start == null -> "Başlanğıc günü seçin"
+                        end == null -> "${AzDates.full(start)} – son günü seçin"
+                        else -> AzDates.range(start, end)
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(start = 24.dp, end = 12.dp, bottom = 12.dp)
+                )
+            }
+        )
+    }
+}
+
+private fun LocalDate.utcMillis(): Long = atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
+private fun utcDate(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
 
 @Composable
 private fun SummaryTiles(data: ReportData) {
@@ -270,14 +399,9 @@ private fun IncomeExpenseBars(data: ReportData) {
     val chart = LocalChartColors.current
     var selected by rememberSaveable(data.period) { mutableStateOf<Int?>(null) }
     val bars = data.bars
-    val subtitle = when (data.period.type) {
-        PeriodType.WEEK -> "Günlər üzrə"
-        PeriodType.MONTH -> "Həftələr üzrə (ayın günləri)"
-        PeriodType.YEAR -> "Aylar üzrə"
-    }
     ChartCard(
         title = "Gəlir və xərc",
-        subtitle = subtitle,
+        subtitle = data.barsSubtitle,
         description = "Gəlir və xərc sütun qrafiki. " + bars.joinToString("; ") {
             "${it.detailLabel}: gəlir ${Money.format(it.income)}, xərc ${Money.format(it.expense)}"
         },

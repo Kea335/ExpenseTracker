@@ -3,6 +3,7 @@ package com.example.expensetracker.presentation.transactions
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.expensetracker.domain.analytics.FinanceMath
+import com.example.expensetracker.domain.model.Account
 import com.example.expensetracker.domain.model.AzDates
 import com.example.expensetracker.domain.model.Category
 import com.example.expensetracker.domain.model.Money
@@ -41,7 +42,9 @@ data class TransactionsState(
     val groups: List<DayGroup> = emptyList(),
     val count: Int = 0,
     val income: Long = 0,
-    val expense: Long = 0
+    val expense: Long = 0,
+    /** Whole savings balance, to refuse deleting a deposit that was already spent. */
+    val savingsBalance: Long = 0
 )
 
 @HiltViewModel
@@ -92,7 +95,12 @@ class TransactionsViewModel @Inject constructor(
         type: TypeFilter,
         categoryId: Int?
     ): TransactionsState {
-        val needle = query.trim().lowercase(az).replace('.', ',')
+        val typed = query.trim().lowercase(az)
+        // "12.5" should find 12,50 ₼, but a note with a dot in it must still be found as typed.
+        val needles = setOf(typed, typed.replace('.', ','))
+        // A filter on a category that has since been deleted would hide everything while the
+        // chip already reads "Kateqoriya" again: ignore it.
+        val activeCategory = categoryId?.takeIf { id -> categories.any { it.id == id } }
         val filtered = txs.filter { tx ->
             val typeMatches = when (type) {
                 TypeFilter.ALL -> true
@@ -101,8 +109,8 @@ class TransactionsViewModel @Inject constructor(
                 TypeFilter.TRANSFER -> tx.type == TransactionType.TRANSFER || tx.type == TransactionType.ADJUSTMENT
             }
             typeMatches &&
-                (categoryId == null || tx.category?.id == categoryId) &&
-                (needle.isEmpty() || matches(tx, needle))
+                (activeCategory == null || tx.category?.id == activeCategory) &&
+                (typed.isEmpty() || matches(tx, needles))
         }
         val today = LocalDate.now()
         val zone = ZoneId.systemDefault()
@@ -123,11 +131,12 @@ class TransactionsViewModel @Inject constructor(
             groups = groups,
             count = filtered.size,
             income = FinanceMath.income(filtered),
-            expense = FinanceMath.expense(filtered)
+            expense = FinanceMath.expense(filtered),
+            savingsBalance = FinanceMath.balance(txs, Account.SAVINGS)
         )
     }
 
-    private fun matches(tx: Transaction, needle: String): Boolean {
+    private fun matches(tx: Transaction, needles: Set<String>): Boolean {
         val haystack = listOf(
             tx.note,
             tx.title(),
@@ -135,6 +144,9 @@ class TransactionsViewModel @Inject constructor(
             Money.toInput(kotlin.math.abs(tx.amountMinor)),
             Money.format(kotlin.math.abs(tx.amountMinor), withCurrency = false).replace(" ", "")
         )
-        return haystack.any { it.lowercase(az).contains(needle) }
+        return haystack.any { field ->
+            val text = field.lowercase(az)
+            needles.any { text.contains(it) }
+        }
     }
 }

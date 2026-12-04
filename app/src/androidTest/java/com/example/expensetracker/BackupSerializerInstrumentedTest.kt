@@ -45,4 +45,28 @@ class BackupSerializerInstrumentedTest {
             }
         }
     }
+
+    @Test
+    fun damagedAmountsAndUnknownTypesAreRejected() {
+        fun backupWith(type: String, amount: Long) = """
+            {"format":"zenith-backup","version":1,"categories":[],
+             "transactions":[{"id":1,"type":"$type","amountMinor":$amount,"account":"MAIN",
+                              "categoryId":null,"timestamp":0,"note":""}]}
+        """.trimIndent()
+
+        listOf(
+            backupWith("EXPENSE", -500) to "Ehtiyat nüsxədə yanlış məbləğ var",
+            backupWith("INCOME", 0) to "Ehtiyat nüsxədə yanlış məbləğ var",
+            backupWith("REFUND", 500) to "Naməlum əməliyyat növü: REFUND"
+        ).forEach { (text, message) ->
+            try {
+                BackupSerializer.fromJson(text)
+                fail("accepted: $text")
+            } catch (e: IllegalArgumentException) {
+                assertEquals(message, e.message)
+            }
+        }
+        // A negative adjustment is a normal correction.
+        assertEquals(-500L, BackupSerializer.fromJson(backupWith("ADJUSTMENT", -500)).transactions.single().amountMinor)
+    }
 }

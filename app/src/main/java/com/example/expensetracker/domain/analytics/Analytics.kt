@@ -30,6 +30,22 @@ object FinanceMath {
     fun available(txs: Iterable<Transaction>, account: Account, excludingId: Int?): Long =
         txs.filter { it.id != excludingId }.sumOf { it.effectOn(account) }
 
+    /**
+     * Share of [income] that was not spent, or null when it says nothing: without income
+     * there is nothing to save from, and without any spending yet it is always a hollow 100%.
+     */
+    fun savingsRate(income: Long, expense: Long): Double? =
+        if (income <= 0 || expense <= 0) null else (income - expense).toDouble() / income
+
+    /**
+     * The savings balance that would be left without [tx], when that would push savings below
+     * zero (or further below); null when removing it is fine.
+     */
+    fun savingsShortfallWithout(savingsBalance: Long, tx: Transaction): Long? {
+        val after = savingsBalance - tx.effectOn(Account.SAVINGS)
+        return if (after < 0 && after < savingsBalance) after else null
+    }
+
     fun percent(fraction: Double): String {
         val value = fraction * 100
         val rounded = value.roundToInt()
@@ -75,11 +91,18 @@ data class ReportData(
     val previousExpense: Long,
     /** "keçən ayın eyni günlərinə" / "əvvəlki aya" — what the previous* figures cover. */
     val comparisonPhrase: String,
+    /**
+     * False when the records do not reach back over the whole comparison stretch (the user
+     * started later): then the previous* figures are zero and no change is shown.
+     */
+    val hasComparison: Boolean,
     val averageDailyExpense: Long,
     val transactionCount: Int,
     val expenseCategories: List<CategoryShare>,
     val incomeCategories: List<CategoryShare>,
     val bars: List<BarGroup>,
+    /** What one bar stands for: "Günlər üzrə", "Aylar üzrə", … */
+    val barsSubtitle: String,
     val balancePoints: List<BalancePoint>,
     val dailyExpense: Map<LocalDate, Long>,
     /** Monday..Sunday spending totals. */
@@ -117,6 +140,8 @@ object ReportBuilder {
         zone: ZoneId
     ): ReportData {
         val dated = all.map { it to AzDates.toDate(it.timestamp, zone) }
+        // The day record keeping began: nothing before it can be compared with or averaged over.
+        val historyStart = dated.minOfOrNull { it.second }
         val current = dated.filter { it.second in period }
         val txs = current.map { it.first }
         val elapsedDays = if (today in period) {
@@ -131,9 +156,17 @@ object ReportBuilder {
         val partial = elapsedDays < period.dayCount
         val compareDays = minOf(elapsedDays, previousPeriod.dayCount).toLong()
         val compareEnd = if (partial) previousPeriod.start.plusDays(compareDays) else previousPeriod.endExclusive
-        val previous = dated
-            .filter { !it.second.isBefore(previousPeriod.start) && it.second.isBefore(compareEnd) }
-            .map { it.first }
+        // Only compare with a stretch the records fully cover. A first entry on 1 December has
+        // no November to compare with, and one on 20 November would make a full December look
+        // like "+200% vs November" against ten recorded days.
+        val hasComparison = historyStart != null && !historyStart.isAfter(previousPeriod.start)
+        val previous = if (!hasComparison) {
+            emptyList()
+        } else {
+            dated
+                .filter { !it.second.isBefore(previousPeriod.start) && it.second.isBefore(compareEnd) }
+                .map { it.first }
+        }
 
         val income = FinanceMath.income(txs)
         val expense = FinanceMath.expense(txs)
@@ -154,6 +187,13 @@ object ReportBuilder {
 
         val budgets = if (period.type == PeriodType.MONTH) budgetStatuses(categories, txs) else emptyList()
 
+        // Average over the days on record: from the period start, or from the first entry ever
+        // when that is later (started on the 15th → spending ÷ 6 days on the 20th, not ÷ 20).
+        val averageFrom = if (historyStart != null && historyStart.isAfter(period.start)) historyStart else period.start
+        val averageTo = if (today in period) today else period.endInclusive
+        val averageDays = (ChronoUnit.DAYS.between(averageFrom, averageTo) + 1).coerceAtLeast(1)
+        val (barGroups, barsSubtitle) = bars(current, period)
+
         return ReportData(
             period = period,
             canGoNext = !period.endExclusive.isAfter(today) || dated.any { !it.second.isBefore(period.endExclusive) },
@@ -162,15 +202,17 @@ object ReportBuilder {
             previousIncome = previousIncome,
             previousExpense = previousExpense,
             comparisonPhrase = comparisonPhrase,
-            averageDailyExpense = if (elapsedDays > 0) expense / elapsedDays else 0,
+            hasComparison = hasComparison,
+            averageDailyExpense = expense / averageDays,
             transactionCount = txs.size,
             expenseCategories = expenseCategories,
             incomeCategories = incomeCategories,
-            bars = bars(current, period),
+            bars = barGroups,
+            barsSubtitle = barsSubtitle,
             // Start the line at the first entry ever, not on months of empty zero balance.
             balancePoints = balanceSeries(
                 dated,
-                maxOf(period.start, dated.minOfOrNull { it.second } ?: period.start),
+                maxOf(period.start, historyStart ?: period.start),
                 period.endExclusive.minusDays(1),
                 today
             ),
@@ -221,39 +263,88 @@ object ReportBuilder {
             .sortedByDescending { it.amount }
     }
 
-    private fun bars(current: List<Pair<Transaction, LocalDate>>, period: Period): List<BarGroup> {
-        data class Bucket(val label: String, val detail: String, val contains: (LocalDate) -> Boolean)
+    /** One bucket per bar: the days [from]..[to] (both included). */
+    private data class Bucket(val label: String, val detail: String, val from: LocalDate, val to: LocalDate)
 
-        val buckets: List<Bucket> = when (period.type) {
-            PeriodType.WEEK -> (0 until 7).map { offset ->
-                val day = period.start.plusDays(offset.toLong())
-                Bucket(
-                    AzDates.weekdayShort(day.dayOfWeek),
-                    "${AzDates.short(day)}, ${AzDates.weekday(day.dayOfWeek)}"
-                ) { it == day }
-            }
+    /** Bars for the period plus the subtitle that says what one bar is. */
+    private fun bars(current: List<Pair<Transaction, LocalDate>>, period: Period): Pair<List<BarGroup>, String> {
+        val (buckets, subtitle) = when (period.type) {
+            PeriodType.WEEK -> dayBuckets(period, weekdayLabels = true) to "Günlər üzrə"
             PeriodType.MONTH -> {
-                val lastDay = period.endExclusive.minusDays(1).dayOfMonth
+                val lastDay = period.endInclusive.dayOfMonth
                 (1..lastDay step 7).map { first ->
                     val last = minOf(first + 6, lastDay)
                     Bucket(
                         "$first–$last",
-                        "$first–$last ${AzDates.monthName(period.start)}"
-                    ) { it.dayOfMonth in first..last }
-                }
+                        "$first–$last ${AzDates.monthName(period.start)}",
+                        period.start.withDayOfMonth(first),
+                        period.start.withDayOfMonth(last)
+                    )
+                } to "Həftələr üzrə (ayın günləri)"
             }
-            PeriodType.YEAR -> (0 until 12).map { offset ->
-                val month = period.start.plusMonths(offset.toLong())
-                Bucket(
-                    AzDates.monthShort(month),
-                    "${AzDates.monthName(month)} ${month.year}"
-                ) { it.monthValue == month.monthValue }
+            PeriodType.YEAR -> monthBuckets(period) to "Aylar üzrə"
+            // A picked range gets as many bars as stay readable: days, 7-day steps, months or years.
+            PeriodType.CUSTOM -> when {
+                period.dayCount <= 14 -> dayBuckets(period, weekdayLabels = false) to "Günlər üzrə"
+                period.dayCount <= 92 -> weekBuckets(period) to "7 günlük hissələr üzrə"
+                period.dayCount <= 731 -> monthBuckets(period) to "Aylar üzrə"
+                else -> yearBuckets(period) to "İllər üzrə"
             }
         }
-        return buckets.map { bucket ->
-            val inBucket = current.filter { bucket.contains(it.second) }.map { it.first }
+        val groups = buckets.map { bucket ->
+            val inBucket = current.filter { !it.second.isBefore(bucket.from) && !it.second.isAfter(bucket.to) }.map { it.first }
             BarGroup(bucket.label, bucket.detail, FinanceMath.income(inBucket), FinanceMath.expense(inBucket))
         }
+        return groups to subtitle
+    }
+
+    private fun dayBuckets(period: Period, weekdayLabels: Boolean): List<Bucket> =
+        (0 until period.dayCount).map { offset ->
+            val day = period.start.plusDays(offset.toLong())
+            Bucket(
+                if (weekdayLabels) AzDates.weekdayShort(day.dayOfWeek) else day.dayOfMonth.toString(),
+                "${AzDates.short(day)}, ${AzDates.weekday(day.dayOfWeek)}",
+                day,
+                day
+            )
+        }
+
+    private fun weekBuckets(period: Period): List<Bucket> =
+        (0 until period.dayCount step 7).map { offset ->
+            val from = period.start.plusDays(offset.toLong())
+            val to = minOf(from.plusDays(6), period.endInclusive)
+            Bucket(AzDates.short(from), AzDates.range(from, to), from, to)
+        }
+
+    /** Calendar months, clipped to the period (a range may start or end mid-month). */
+    private fun monthBuckets(period: Period): List<Bucket> {
+        val out = ArrayList<Bucket>()
+        var month = period.start.withDayOfMonth(1)
+        while (month.isBefore(period.endExclusive)) {
+            val from = maxOf(month, period.start)
+            val to = minOf(month.plusMonths(1).minusDays(1), period.endInclusive)
+            val wholeMonth = from == month && to == month.plusMonths(1).minusDays(1)
+            out += Bucket(
+                AzDates.monthShort(month),
+                if (wholeMonth) "${AzDates.monthName(month)} ${month.year}" else AzDates.range(from, to),
+                from,
+                to
+            )
+            month = month.plusMonths(1)
+        }
+        return out
+    }
+
+    private fun yearBuckets(period: Period): List<Bucket> {
+        val out = ArrayList<Bucket>()
+        var year = period.start.withDayOfYear(1)
+        while (year.isBefore(period.endExclusive)) {
+            val from = maxOf(year, period.start)
+            val to = minOf(year.plusYears(1).minusDays(1), period.endInclusive)
+            out += Bucket(year.year.toString(), AzDates.range(from, to), from, to)
+            year = year.plusYears(1)
+        }
+        return out
     }
 
     /**
@@ -323,8 +414,7 @@ object ReportBuilder {
             }
         }
 
-        if (income > 0) {
-            val rate = (income - expense).toDouble() / income
+        FinanceMath.savingsRate(income, expense)?.let { rate ->
             out += if (rate >= 0) {
                 Insight(InsightTone.GOOD, "Qənaət dərəcəsi ${FinanceMath.percent(rate)}: gəlirdən ${Money.format(income - expense)} artıq qalıb.")
             } else {

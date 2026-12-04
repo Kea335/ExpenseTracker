@@ -40,6 +40,14 @@ object AzDates {
     /** "3 Dek" */
     fun short(date: LocalDate): String = "${date.dayOfMonth} ${monthShort(date)}"
 
+    /** "3–9 Dek 2026", "30 Noy – 6 Dek 2026", "29 Dek 2026 – 4 Yan 2027"; one day reads as [full]. */
+    fun range(first: LocalDate, last: LocalDate): String = when {
+        first == last -> full(first)
+        first.year != last.year -> "${short(first)} ${first.year} – ${short(last)} ${last.year}"
+        first.month == last.month -> "${first.dayOfMonth}–${last.dayOfMonth} ${monthShort(last)} ${last.year}"
+        else -> "${short(first)} – ${short(last)} ${last.year}"
+    }
+
     /** "Bu gün", "Dünən", "1 Dekabr, Bazar ertəsi" (year added when not the current one). */
     fun dayHeader(date: LocalDate, today: LocalDate): String = when (date) {
         today -> "Bu gün"

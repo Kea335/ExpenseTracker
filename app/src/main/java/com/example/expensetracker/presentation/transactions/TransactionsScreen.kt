@@ -54,11 +54,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.expensetracker.domain.analytics.FinanceMath
 import com.example.expensetracker.domain.model.Money
 import com.example.expensetracker.presentation.components.CategoryIcons
 import com.example.expensetracker.presentation.components.EmptyState
 import com.example.expensetracker.presentation.components.SwipeToDelete
 import com.example.expensetracker.presentation.components.TransactionRow
+import com.example.expensetracker.presentation.components.savingsDeleteBlockedMessage
 import com.example.expensetracker.ui.theme.LocalChartColors
 import kotlinx.coroutines.launch
 
@@ -214,7 +216,15 @@ fun TransactionsScreen(
                                 }
                             }
                             items(group.items, key = { it.id }) { tx ->
-                                SwipeToDelete(onDelete = {
+                                SwipeToDelete(onDelete = onDelete@{
+                                    // Removing a deposit that was already spent would leave savings negative.
+                                    FinanceMath.savingsShortfallWithout(state.savingsBalance, tx)?.let { after ->
+                                        scope.launch {
+                                            snackbar.currentSnackbarData?.dismiss()
+                                            snackbar.showSnackbar(savingsDeleteBlockedMessage(after), duration = SnackbarDuration.Long)
+                                        }
+                                        return@onDelete false
+                                    }
                                     viewModel.delete(tx)
                                     scope.launch {
                                         snackbar.currentSnackbarData?.dismiss()
@@ -225,6 +235,7 @@ fun TransactionsScreen(
                                         )
                                         if (result == SnackbarResult.ActionPerformed) viewModel.restore(tx)
                                     }
+                                    true
                                 }) {
                                     TransactionRow(tx, onClick = { onOpenTransaction(tx.id) })
                                 }

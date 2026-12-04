@@ -11,6 +11,7 @@ import com.example.expensetracker.domain.model.Transaction
 import com.example.expensetracker.domain.model.TransactionType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -90,7 +91,7 @@ class AnalyticsTest {
             tx(TransactionType.EXPENSE, 12_000, LocalDate.of(2026, 12, 5), category = food),
             tx(TransactionType.EXPENSE, 3_000, LocalDate.of(2026, 12, 6), category = transport),
             tx(TransactionType.TRANSFER, 50_000, LocalDate.of(2026, 12, 7), Account.MAIN),
-            tx(TransactionType.EXPENSE, 6_000, LocalDate.of(2026, 11, 10), category = food),
+            tx(TransactionType.EXPENSE, 6_000, LocalDate.of(2026, 11, 1), category = food),
             // Future-dated inside the month: still part of December.
             tx(TransactionType.EXPENSE, 1_000, LocalDate.of(2026, 12, 28), category = transport)
         )
@@ -100,6 +101,7 @@ class AnalyticsTest {
         assertEquals(200_000, report.income)
         assertEquals(16_000, report.expense)
         assertEquals(6_000, report.previousExpense)
+        assertTrue(report.hasComparison)
         assertEquals(800, report.averageDailyExpense) // 16 000 / 20 elapsed days
         assertEquals("Qida", report.expenseCategories.first().name)
         assertEquals(6_000, report.expenseCategories.first().previousAmount)
@@ -123,7 +125,7 @@ class AnalyticsTest {
         val today = LocalDate.of(2026, 12, 3)
         val txs = listOf(
             tx(TransactionType.EXPENSE, 2_000, LocalDate.of(2026, 12, 2), category = food),
-            tx(TransactionType.EXPENSE, 1_000, LocalDate.of(2026, 11, 2), category = food),
+            tx(TransactionType.EXPENSE, 1_000, LocalDate.of(2026, 11, 1), category = food),
             tx(TransactionType.EXPENSE, 50_000, LocalDate.of(2026, 11, 20), category = food)
         )
         val ongoing = ReportBuilder.build(txs, listOf(food), Period.of(PeriodType.MONTH, today), today, zone)
@@ -155,5 +157,104 @@ class AnalyticsTest {
         assertEquals(6, folded.size)
         assertEquals(-1, folded.last().colorSlot)
         assertEquals(report.expense, folded.sumOf { it.amount })
+    }
+
+    @Test
+    fun `a fresh start has nothing to compare with and no hollow savings rate`() {
+        val first = LocalDate.of(2026, 12, 1)
+        val txs = listOf(tx(TransactionType.INCOME, 2_000, first, category = salary))
+        val report = ReportBuilder.build(txs, listOf(salary), Period.of(PeriodType.MONTH, first), first, zone)
+        assertFalse(report.hasComparison)
+        assertEquals(0, report.previousIncome)
+        // 20 ₼ income and no spending yet is not "100% savings".
+        assertTrue(report.insights.none { "Qənaət" in it.text })
+        assertNull(FinanceMath.savingsRate(2_000, 0))
+        assertNull(FinanceMath.savingsRate(0, 500))
+        assertEquals(0.75, FinanceMath.savingsRate(2_000, 500)!!, 1e-9)
+    }
+
+    @Test
+    fun `a previous period the records only partly cover is not compared`() {
+        val today = LocalDate.of(2027, 1, 5)
+        val txs = listOf(
+            tx(TransactionType.EXPENSE, 1_000, LocalDate.of(2026, 11, 20), category = food),
+            tx(TransactionType.EXPENSE, 30_000, LocalDate.of(2026, 12, 10), category = food)
+        )
+        val december = ReportBuilder.build(txs, listOf(food), Period.of(PeriodType.MONTH, LocalDate.of(2026, 12, 1)), today, zone)
+        assertFalse(december.hasComparison)
+        assertEquals(0, december.previousExpense)
+        assertEquals(0, december.expenseCategories.single().previousAmount)
+        assertTrue(december.insights.none { "artıb" in it.text || "azalıb" in it.text })
+
+        // January has a fully recorded December before it.
+        val january = ReportBuilder.build(txs, listOf(food), Period.of(PeriodType.MONTH, today), today, zone)
+        assertTrue(january.hasComparison)
+    }
+
+    @Test
+    fun `daily average counts only the days since the first entry`() {
+        val today = LocalDate.of(2026, 12, 20)
+        val txs = listOf(tx(TransactionType.EXPENSE, 6_000, LocalDate.of(2026, 12, 15), category = food))
+        val report = ReportBuilder.build(txs, listOf(food), Period.of(PeriodType.MONTH, today), today, zone)
+        assertEquals(1_000, report.averageDailyExpense) // 6 000 over 15–20 Dec, not over 20 days
+    }
+
+    @Test
+    fun `a custom range is compared with the same number of days before it`() {
+        val today = LocalDate.of(2026, 12, 20)
+        val txs = listOf(
+            tx(TransactionType.EXPENSE, 4_000, LocalDate.of(2026, 11, 1), category = food),
+            tx(TransactionType.EXPENSE, 2_000, LocalDate.of(2026, 11, 25), category = food),
+            tx(TransactionType.EXPENSE, 3_000, LocalDate.of(2026, 12, 4), category = food),
+            tx(TransactionType.EXPENSE, 9_000, LocalDate.of(2026, 12, 15), category = food)
+        )
+        val range = Period.custom(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10))
+        val report = ReportBuilder.build(txs, listOf(food), range, today, zone)
+        assertEquals(3_000, report.expense)
+        assertEquals(2_000, report.previousExpense) // 21–30 Nov
+        assertEquals("əvvəlki 10 günə", report.comparisonPhrase)
+        assertEquals(10, report.bars.size)
+        assertEquals("Günlər üzrə", report.barsSubtitle)
+        assertTrue(report.budgets.isEmpty())
+        assertTrue(report.canGoNext)
+    }
+
+    @Test
+    fun `custom range bars stay readable for any length`() {
+        val start = LocalDate.of(2025, 1, 10)
+        val txs = (0 until 900 step 3).map { tx(TransactionType.EXPENSE, 100, start.plusDays(it.toLong()), category = food) }
+        fun reportFor(days: Long) = ReportBuilder.build(
+            txs, listOf(food), Period.custom(start, start.plusDays(days - 1)), LocalDate.of(2028, 1, 1), zone
+        )
+
+        val month = reportFor(30)
+        assertEquals(5, month.bars.size) // 7+7+7+7+2 days
+        assertEquals("7 günlük hissələr üzrə", month.barsSubtitle)
+        assertEquals(month.expense, month.bars.sumOf { it.expense })
+
+        val quarter = reportFor(120) // 10 Jan – 9 May: Jan (clipped) … May (clipped)
+        assertEquals(listOf("Yan", "Fev", "Mar", "Apr", "May"), quarter.bars.map { it.label })
+        assertEquals("10–31 Yan 2025", quarter.bars.first().detailLabel)
+        assertEquals("Fevral 2025", quarter.bars[1].detailLabel)
+        assertEquals(quarter.expense, quarter.bars.sumOf { it.expense })
+
+        val long = reportFor(900)
+        assertEquals(listOf("2025", "2026", "2027"), long.bars.map { it.label })
+        assertEquals(long.expense, long.bars.sumOf { it.expense })
+    }
+
+    @Test
+    fun `removing a deposit that was already spent is refused`() {
+        val d = LocalDate.of(2026, 12, 1)
+        val deposit = tx(TransactionType.TRANSFER, 10_000, d, Account.MAIN)
+        val spend = tx(TransactionType.EXPENSE, 8_000, d, Account.SAVINGS, food)
+        val lunch = tx(TransactionType.EXPENSE, 500, d, Account.MAIN, food)
+        val savings = FinanceMath.balance(listOf(deposit, spend, lunch), Account.SAVINGS)
+        assertEquals(2_000, savings)
+        assertEquals(-8_000L, FinanceMath.savingsShortfallWithout(savings, deposit))
+        assertNull(FinanceMath.savingsShortfallWithout(savings, spend))
+        assertNull(FinanceMath.savingsShortfallWithout(savings, lunch))
+        // Savings that are already negative (old data) do not block unrelated deletions.
+        assertNull(FinanceMath.savingsShortfallWithout(-1_000, lunch))
     }
 }

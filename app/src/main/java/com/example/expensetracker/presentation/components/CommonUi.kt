@@ -167,18 +167,18 @@ fun IconBubble(icon: ImageVector, color: Color, size: Dp = 40.dp, contentDescrip
     }
 }
 
+/** Why a swipe-delete was refused: [after] is the savings balance the deletion would leave. */
+fun savingsDeleteBlockedMessage(after: Long): String =
+    "Silinmədi: xəzinə balansı ${Money.format(after)} olardı. Əvvəlcə xəzinədən edilən xərcləri düzəldin."
+
+/** [onDelete] returns false to refuse; the row then slides back instead of disappearing. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SwipeToDelete(onDelete: () -> Unit, content: @Composable () -> Unit) {
+fun SwipeToDelete(onDelete: () -> Boolean, content: @Composable () -> Unit) {
     val currentOnDelete by rememberUpdatedState(onDelete)
     val state = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                currentOnDelete()
-                true
-            } else {
-                false
-            }
+            value == SwipeToDismissBoxValue.EndToStart && currentOnDelete()
         }
     )
     SwipeToDismissBox(

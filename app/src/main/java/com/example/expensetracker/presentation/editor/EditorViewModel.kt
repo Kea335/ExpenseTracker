@@ -8,9 +8,11 @@ import com.example.expensetracker.domain.model.Account
 import com.example.expensetracker.domain.model.AzDates
 import com.example.expensetracker.domain.model.Category
 import com.example.expensetracker.domain.model.Money
+import com.example.expensetracker.domain.model.Transaction
 import com.example.expensetracker.domain.model.TransactionInput
 import com.example.expensetracker.domain.model.TransactionType
 import com.example.expensetracker.domain.repository.FinanceRepository
+import com.example.expensetracker.presentation.components.savingsDeleteBlockedMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +43,8 @@ data class EditorState(
     /** Balances without the transaction being edited, for the "enough money?" check. */
     val mainAvailable: Long = 0,
     val savingsAvailable: Long = 0,
+    /** Savings as stored now, the edited transaction included. */
+    val savingsBalance: Long = 0,
     /** Signed amount, only for showing an existing balance adjustment. */
     val adjustmentAmount: Long = 0,
     val showErrors: Boolean = false,
@@ -54,16 +58,22 @@ data class EditorState(
     val categoryError: String?
         get() = if (needsCategory && categories.none { it.id == categoryId }) "Kateqoriya seçin" else null
 
-    /** Savings can never go below zero: everything in it was put there through the app. */
+    /**
+     * Savings can never go below zero: everything in it was put there through the app. That
+     * also holds when a deposit is edited down or turned into something else after part of it
+     * was spent. A change that leaves savings no worse than they are now is always allowed.
+     */
     val fundsError: String?
         get() {
+            if (type == TransactionType.ADJUSTMENT) return null
             val amount = amountMinor ?: return null
-            val fromSavings = account == Account.SAVINGS &&
-                (type == TransactionType.EXPENSE || type == TransactionType.TRANSFER)
-            return if (fromSavings && amount > savingsAvailable) {
+            val effect = Transaction(0, type, amount, account, null, 0L, "").effectOn(Account.SAVINGS)
+            val after = savingsAvailable + effect
+            if (after >= 0 || after >= savingsBalance) return null
+            return if (effect < 0) {
                 "Xəzinədə kifayət qədər vəsait yoxdur (mövcud: ${Money.format(savingsAvailable)})"
             } else {
-                null
+                "Bu dəyişiklikdən sonra xəzinə balansı ${Money.format(after)} olar. Əvvəlcə xəzinədən edilən xərcləri düzəldin."
             }
         }
 
@@ -140,7 +150,8 @@ class EditorViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         mainAvailable = FinanceMath.available(txs, Account.MAIN, editingId),
-                        savingsAvailable = FinanceMath.available(txs, Account.SAVINGS, editingId)
+                        savingsAvailable = FinanceMath.available(txs, Account.SAVINGS, editingId),
+                        savingsBalance = FinanceMath.balance(txs, Account.SAVINGS)
                     )
                 }
             }
@@ -187,6 +198,14 @@ class EditorViewModel @Inject constructor(
 
     fun delete() {
         val id = editingId ?: return
+        val s = _state.value
+        // Deleting a deposit that was already spent would leave savings negative.
+        if (s.savingsAvailable < 0 && s.savingsAvailable < s.savingsBalance) {
+            viewModelScope.launch {
+                _events.send(EditorEvent.Message(savingsDeleteBlockedMessage(s.savingsAvailable)))
+            }
+            return
+        }
         viewModelScope.launch {
             repository.deleteTransaction(id)
             _events.send(EditorEvent.Done)

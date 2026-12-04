@@ -35,14 +35,31 @@ class ReportsViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    /** Switches to a calendar week, month or year; a custom range comes from [setRange]. */
     fun setType(type: PeriodType) {
+        if (type == PeriodType.CUSTOM) return
         val current = _period.value
         val today = LocalDate.now()
         val anchor = if (today in current) today else current.start
         _period.value = Period.of(type, anchor)
     }
 
+    /** A range the user picked, both days included. */
+    fun setRange(first: LocalDate, last: LocalDate) { _period.value = Period.custom(first, last) }
+
+    /** "Son N gün": the N days ending today. */
+    fun setLastDays(days: Int) { _period.value = Period.lastDays(days, LocalDate.now()) }
+
     fun previous() { _period.value = _period.value.previous() }
     fun next() { _period.value = _period.value.next() }
-    fun goToCurrent() { _period.value = Period.of(_period.value.type, LocalDate.now()) }
+
+    fun goToCurrent() {
+        val current = _period.value
+        val today = LocalDate.now()
+        _period.value = if (current.type == PeriodType.CUSTOM) {
+            Period.lastDays(current.dayCount, today)
+        } else {
+            Period.of(current.type, today)
+        }
+    }
 }

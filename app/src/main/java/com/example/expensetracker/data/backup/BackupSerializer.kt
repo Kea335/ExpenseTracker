@@ -72,11 +72,15 @@ object BackupSerializer {
                 )
             }
             val transactions = root.getJSONArray("transactions").objects().map { o ->
+                val typeName = o.getString("type")
+                val accountName = o.getString("account")
                 TransactionRecord(
                     id = o.getInt("id"),
-                    type = TransactionType.valueOf(o.getString("type")),
+                    type = TransactionType.values().firstOrNull { it.name == typeName }
+                        ?: throw IllegalArgumentException("Naməlum əməliyyat növü: $typeName"),
                     amountMinor = o.getLong("amountMinor"),
-                    account = Account.valueOf(o.getString("account")),
+                    account = Account.values().firstOrNull { it.name == accountName }
+                        ?: throw IllegalArgumentException("Naməlum hesab: $accountName"),
                     categoryId = if (o.isNull("categoryId")) null else o.getInt("categoryId"),
                     timestamp = o.getLong("timestamp"),
                     note = o.optString("note", "")
@@ -84,6 +88,11 @@ object BackupSerializer {
             }
             require(categories.map { it.id }.toSet().size == categories.size) { "Kateqoriya identifikatorları təkrarlanır" }
             require(transactions.map { it.id }.toSet().size == transactions.size) { "Əməliyyat identifikatorları təkrarlanır" }
+            // Only an adjustment carries a sign; a negative or zero income/expense/transfer
+            // would silently corrupt every balance and total after the restore.
+            require(transactions.all { if (it.type == TransactionType.ADJUSTMENT) it.amountMinor != 0L else it.amountMinor > 0 }) {
+                "Ehtiyat nüsxədə yanlış məbləğ var"
+            }
             return BackupSnapshot(categories, transactions)
         } catch (e: IllegalArgumentException) {
             throw IllegalArgumentException(e.message ?: "Ehtiyat nüsxə zədələnib")
@@ -92,7 +101,6 @@ object BackupSerializer {
         }
     }
 
-    /** Semicolon-separated with a UTF-8 BOM so Excel opens Azerbaijani letters and comma decimals correctly. */
     /** Plain "-1234,50": no grouping, so Excel/Sheets in an az/ru/tr locale read it as a number. */
     fun csvAmount(minor: Long): String {
         val sign = if (minor < 0) "-" else ""
@@ -100,6 +108,7 @@ object BackupSerializer {
         return "$sign${abs / 100},${(abs % 100).toString().padStart(2, '0')}"
     }
 
+    /** Semicolon-separated with a UTF-8 BOM so Excel opens Azerbaijani letters and comma decimals correctly. */
     fun toCsv(transactions: List<Transaction>, zone: ZoneId = ZoneId.systemDefault()): String {
         val sb = StringBuilder("﻿")
         sb.append("Tarix;Saat;Növ;Hesab;Kateqoriya;Məbləğ;Qeyd\n")

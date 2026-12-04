@@ -92,6 +92,7 @@ import com.example.expensetracker.presentation.components.charts.DonutSlice
 import com.example.expensetracker.presentation.components.charts.GroupedBarChart
 import com.example.expensetracker.presentation.components.charts.Sparkline
 import com.example.expensetracker.presentation.components.deltaOf
+import com.example.expensetracker.presentation.components.savingsDeleteBlockedMessage
 import com.example.expensetracker.ui.theme.LocalChartColors
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -111,13 +112,22 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     var showAdjust by rememberSaveable { mutableStateOf(false) }
 
-    fun deleteWithUndo(tx: Transaction) {
+    /** False keeps the row: removing a deposit that was already spent would leave savings negative. */
+    fun deleteWithUndo(tx: Transaction): Boolean {
+        FinanceMath.savingsShortfallWithout(state.savingsBalance, tx)?.let { after ->
+            scope.launch {
+                snackbar.currentSnackbarData?.dismiss()
+                snackbar.showSnackbar(savingsDeleteBlockedMessage(after), duration = SnackbarDuration.Long)
+            }
+            return false
+        }
         viewModel.delete(tx)
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
             val result = snackbar.showSnackbar("Əməliyyat silindi", actionLabel = "Geri qaytar", duration = SnackbarDuration.Long)
             if (result == SnackbarResult.ActionPerformed) viewModel.restore(tx)
         }
+        return true
     }
 
     Scaffold(
@@ -354,7 +364,11 @@ private fun MonthSummary(state: HomeSummary) {
         }
         Spacer(Modifier.height(10.dp))
         val net = state.monthIncome - state.monthExpense
-        val rate = if (state.monthIncome > 0) " · qənaət dərəcəsi ${FinanceMath.percent(net.toDouble() / state.monthIncome)}" else ""
+        // Shown only once the month has both income and spending: with no expense yet it is
+        // always a meaningless 100%.
+        val rate = FinanceMath.savingsRate(state.monthIncome, state.monthExpense)
+            ?.let { " · qənaət dərəcəsi ${FinanceMath.percent(it)}" }
+            .orEmpty()
         StatTile(
             label = "Ayın qalığı (gəlir − xərc)",
             value = Money.format(net, withSign = true) + rate,
